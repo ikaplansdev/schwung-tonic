@@ -2,7 +2,7 @@
   "id": "tonic",
   "name": "Tonic",
   "abbrev": "TONIC",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "FM1-TONIC's 8-voice drum engine with its reverb, tape delay, chorus, distortion, glue and master compressor/filter/limiter. Pads 1-8 play, pads 9-16 accent.",
   "author": "Luigi Rossi (FM1-TONIC engine), Eric Lewis (libpo32); Schwung port",
   "license": "GPL-3.0-only",
@@ -12,6 +12,297 @@
     "chainable": true,
     "component_type": "sound_generator",
     "audio_out": true,
-    "midi_in": true
+    "midi_in": true,
+    "ui_hierarchy": {
+      "pad_layout": "drums",
+      "levels": {
+        "root": {
+          "name": "Tonic",
+          "list_param": "preset",
+          "count_param": "preset_count",
+          "name_param": "preset_name",
+          "child_count": 8,
+          "child_label": "Drum",
+          "child_key_template": "t{index}_{key}",
+          "child_index_base": 1,
+          "child_index_param": "focused_voice",
+          "child_press_param": "pad_press",
+          "child_note_base": 36,
+          "child_names": [
+            "BD",
+            "SD",
+            "CH",
+            "OH",
+            "CP",
+            "HT",
+            "LT",
+            "RS"
+          ],
+          "params": [
+            {
+              "level": "osc",
+              "label": "Osc"
+            },
+            {
+              "level": "noise",
+              "label": "Noise"
+            },
+            {
+              "level": "tone",
+              "label": "Tone"
+            },
+            {
+              "level": "sends",
+              "label": "Sends"
+            },
+            {
+              "level": "kit",
+              "label": "Kit"
+            },
+            {
+              "level": "reverb",
+              "label": "Reverb"
+            },
+            {
+              "level": "delay",
+              "label": "Delay"
+            },
+            {
+              "level": "drive",
+              "label": "Drive"
+            },
+            {
+              "level": "comp",
+              "label": "Comp"
+            },
+            {
+              "level": "filter",
+              "label": "Filter"
+            },
+            {
+              "level": "midi",
+              "label": "MIDI In"
+            }
+          ],
+          "knobs": [
+            "wave",
+            "pitch",
+            "odcy",
+            "mamt",
+            "mix",
+            "dist",
+            "level",
+            "pan"
+          ]
+        },
+        "osc": {
+          "name": "Osc",
+          "knobs": [
+            "wave",
+            "pitch",
+            "oatk",
+            "odcy",
+            "mmode",
+            "mrate",
+            "mamt",
+            "velmod"
+          ]
+        },
+        "noise": {
+          "name": "Noise",
+          "knobs": [
+            "nfmode",
+            "nffreq",
+            "nfq",
+            "mix",
+            "nemode",
+            "neatk",
+            "nedcy",
+            "velns"
+          ]
+        },
+        "tone": {
+          "name": "Tone",
+          "knobs": [
+            "level",
+            "pan",
+            "dist",
+            "velosc",
+            "eqfreq",
+            "eqgain",
+            "locut",
+            "hicut"
+          ]
+        },
+        "sends": {
+          "name": "Sends",
+          "knobs": [
+            "rev",
+            "dly",
+            "cho",
+            "choke",
+            "duck"
+          ]
+        },
+        "kit": {
+          "name": "Kit",
+          "knobs": [
+            "klevel",
+            "kpan",
+            "krev",
+            "kdly",
+            "kcho",
+            "scsrc",
+            "scamt",
+            "output"
+          ]
+        },
+        "reverb": {
+          "name": "Reverb",
+          "knobs": [
+            "rvdecay",
+            "rvtone",
+            "rvhpf",
+            "rvlevel"
+          ]
+        },
+        "delay": {
+          "name": "Delay",
+          "knobs": [
+            "dltime",
+            "dlfdbk",
+            "dltone",
+            "dllevel",
+            "dlhpf",
+            "dltype",
+            "dlwear",
+            "dlping"
+          ]
+        },
+        "drive": {
+          "name": "Drive",
+          "knobs": [
+            "fxdist",
+            "drive",
+            "glue",
+            "vol"
+          ]
+        },
+        "comp": {
+          "name": "Comp",
+          "knobs": [
+            "thresh",
+            "ratio",
+            "attack",
+            "release",
+            "makeup",
+            "cmix",
+            "pump",
+            "limit"
+          ]
+        },
+        "filter": {
+          "name": "Filter",
+          "knobs": [
+            "fmode",
+            "cutoff",
+            "reso",
+            "mlocut",
+            "djf",
+            "ftype"
+          ]
+        },
+        "midi": {
+          "name": "MIDI In",
+          "knobs": [
+            "inch",
+            "innote",
+            "invel",
+            "incount",
+            "msgtype",
+            "msgch",
+            "msgd1",
+            "msgd2"
+          ]
+        }
+      }
+    },
+    "chain_params": [
+      {"key":"wave","name":"Wave","short_name":"Wave","type":"enum","options":["Sine","Tri","Saw"],"default":0,"viz":{"kind":"waveform"}},
+      {"key":"pitch","name":"Pitch","short_name":"Pitch","type":"int","min":0,"max":1000,"step":1,"default":473,"viz":false},
+      {"key":"oatk","name":"Osc Attack","short_name":"Atk","type":"int","min":0,"max":1000,"step":1,"default":0,"viz":false},
+      {"key":"odcy","name":"Osc Decay","short_name":"Decay","type":"int","min":0,"max":1000,"step":1,"default":610,"viz":false},
+      {"key":"mmode","name":"Mod Mode","short_name":"Mod","type":"enum","options":["Decay","Sine","Rand"],"default":0,"viz":false},
+      {"key":"mrate","name":"Mod Rate","short_name":"Rate","type":"int","min":0,"max":1000,"step":1,"default":500,"viz":false},
+      {"key":"mamt","name":"Mod Amount","short_name":"Bend","type":"int","min":0,"max":1000,"step":1,"default":500,"viz":false},
+      {"key":"nfmode","name":"Noise Filter","short_name":"NFilt","type":"enum","options":["LP","BP","HP"],"default":0,"viz":{"group":"nfil","role":"mode"}},
+      {"key":"nffreq","name":"Noise Freq","short_name":"NFreq","type":"int","min":0,"max":1000,"step":1,"default":1000,"viz":{"group":"nfil","role":"cutoff"}},
+      {"key":"nfq","name":"Noise Q","short_name":"NQ","type":"int","min":0,"max":1000,"step":1,"default":170,"viz":{"group":"nfil","role":"resonance"}},
+      {"key":"nemode","name":"Noise Env","short_name":"NEnv","type":"enum","options":["Exp","Lin","Clap"],"default":0,"viz":{"group":"nenv","role":"mode","span":false}},
+      {"key":"neatk","name":"Noise Attack","short_name":"NAtk","type":"int","min":0,"max":1000,"step":1,"default":0,"viz":{"group":"nenv","role":"attack"}},
+      {"key":"nedcy","name":"Noise Decay","short_name":"NDcy","type":"int","min":0,"max":1000,"step":1,"default":0,"viz":{"group":"nenv","role":"decay"}},
+      {"key":"mix","name":"Osc/Noise Mix","short_name":"Mix","type":"int","min":0,"max":1000,"step":1,"default":0,"viz":false},
+      {"key":"dist","name":"Distortion","short_name":"Dist","type":"int","min":0,"max":1000,"step":1,"default":0,"viz":false},
+      {"key":"eqfreq","name":"EQ Freq","short_name":"EQ Hz","type":"int","min":0,"max":1000,"step":1,"default":0,"viz":false},
+      {"key":"eqgain","name":"EQ Gain","short_name":"EQ dB","type":"int","min":0,"max":1000,"step":1,"default":500,"viz":false},
+      {"key":"level","name":"Level","short_name":"Level","type":"int","min":0,"max":1000,"step":1,"default":793,"viz":{"kind":"fader"}},
+      {"key":"velosc","name":"Osc Velocity","short_name":"VOsc","type":"int","min":0,"max":1000,"step":1,"default":0,"viz":false},
+      {"key":"velns","name":"Noise Velocity","short_name":"VNse","type":"int","min":0,"max":1000,"step":1,"default":0,"viz":false},
+      {"key":"velmod","name":"Mod Velocity","short_name":"VMod","type":"int","min":0,"max":1000,"step":1,"default":0,"viz":false},
+      {"key":"pan","name":"Pan","short_name":"Pan","type":"int","min":0,"max":127,"step":1,"default":64,"viz":false},
+      {"key":"rev","name":"Reverb Send","short_name":"Rev","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"dly","name":"Delay Send","short_name":"Delay","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"locut","name":"Low Cut","short_name":"LoCut","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"hicut","name":"High Cut","short_name":"HiCut","type":"int","min":0,"max":127,"step":1,"default":127,"viz":false},
+      {"key":"cho","name":"Chorus Send","short_name":"Chor","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"choke","name":"Choke Group","short_name":"Choke","type":"enum","options":["Off","On"],"default":0,"viz":false},
+      {"key":"duck","name":"Ducked by SC","short_name":"Duck","type":"enum","options":["Off","On"],"default":0,"viz":false},
+      {"key":"klevel","name":"Kit Level","short_name":"Level","type":"int","min":0,"max":127,"step":1,"default":100,"viz":{"kind":"fader"}},
+      {"key":"kpan","name":"Kit Pan","short_name":"Pan","type":"int","min":0,"max":127,"step":1,"default":64,"viz":false},
+      {"key":"krev","name":"Kit Reverb","short_name":"Rev","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"kdly","name":"Kit Delay","short_name":"Delay","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"kcho","name":"Chorus","short_name":"Chor","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"output","name":"Output","short_name":"Out","type":"enum","options":["Normal","Loud"],"default":0,"viz":false},
+      {"key":"scsrc","name":"Sidechain Source","short_name":"SCSrc","type":"enum","options":["BD","SD","CH","OH","CP","HT","LT","RS"],"default":0,"viz":false},
+      {"key":"scamt","name":"Sidechain Amount","short_name":"SCAmt","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"vol","name":"FX Volume","short_name":"Vol","type":"int","min":0,"max":127,"step":1,"default":44,"viz":false},
+      {"key":"fxdist","name":"Distortion","short_name":"Dist","type":"enum","options":["Off","Diode","Clip","Sat","BFZ","PDist","Fold","Crush"],"default":0,"viz":false},
+      {"key":"drive","name":"Drive","short_name":"Drive","type":"int","min":0,"max":127,"step":1,"default":41,"viz":false},
+      {"key":"glue","name":"Glue Comp","short_name":"Glue","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"rvdecay","name":"Reverb Decay","short_name":"Decay","type":"int","min":0,"max":127,"step":1,"default":73,"viz":false},
+      {"key":"rvtone","name":"Reverb Tone","short_name":"Tone","type":"int","min":0,"max":127,"step":1,"default":57,"viz":false},
+      {"key":"rvhpf","name":"Reverb HPF","short_name":"HPF","type":"int","min":0,"max":127,"step":1,"default":62,"viz":false},
+      {"key":"rvlevel","name":"Reverb Level","short_name":"Level","type":"int","min":0,"max":127,"step":1,"default":85,"viz":false},
+      {"key":"dltime","name":"Delay Time","short_name":"Time","type":"enum","options":["1/32","1/16T","1/16","1/8T","1/16.","1/8","1/4T","1/8.","1/4","1/2T","1/4.","1/2","1/2."],"default":7,"viz":false},
+      {"key":"dlfdbk","name":"Delay Feedback","short_name":"Fdbk","type":"int","min":0,"max":127,"step":1,"default":52,"viz":false},
+      {"key":"dltone","name":"Delay Tone","short_name":"Tone","type":"int","min":0,"max":127,"step":1,"default":51,"viz":false},
+      {"key":"dllevel","name":"Delay Level","short_name":"Level","type":"int","min":0,"max":127,"step":1,"default":85,"viz":false},
+      {"key":"dlhpf","name":"Delay HPF","short_name":"HPF","type":"int","min":0,"max":127,"step":1,"default":62,"viz":false},
+      {"key":"dltype","name":"Delay Type","short_name":"Type","type":"enum","options":["Digi","Tape"],"default":0,"viz":false},
+      {"key":"dlwear","name":"Tape Wear","short_name":"Wear","type":"int","min":0,"max":127,"step":1,"default":64,"viz":false},
+      {"key":"dlping","name":"Ping-Pong","short_name":"Ping","type":"enum","options":["Off","On"],"default":0,"viz":false},
+      {"key":"thresh","name":"Threshold","short_name":"Thrsh","type":"int","min":0,"max":127,"step":1,"default":95,"viz":false},
+      {"key":"ratio","name":"Ratio","short_name":"Ratio","type":"enum","options":["1:1","1.5:1","2:1","3:1","4:1","6:1","8:1","12:1","20:1","Inf"],"default":0,"viz":false},
+      {"key":"attack","name":"Attack","short_name":"Atk","type":"int","min":0,"max":127,"step":1,"default":60,"viz":false},
+      {"key":"release","name":"Release","short_name":"Rel","type":"int","min":0,"max":127,"step":1,"default":60,"viz":false},
+      {"key":"makeup","name":"Makeup","short_name":"Makeup","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"cmix","name":"Comp Mix","short_name":"Mix","type":"int","min":0,"max":127,"step":1,"default":127,"viz":false},
+      {"key":"pump","name":"Pump","short_name":"Pump","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"fmode","name":"Filter","short_name":"Filt","type":"enum","options":["Off","LP","BP","HP"],"default":0,"viz":{"group":"mfil","role":"mode"}},
+      {"key":"cutoff","name":"Cutoff","short_name":"Cutoff","type":"int","min":0,"max":127,"step":1,"default":127,"viz":{"group":"mfil","role":"cutoff"}},
+      {"key":"reso","name":"Resonance","short_name":"Reso","type":"int","min":0,"max":127,"step":1,"default":20,"viz":{"group":"mfil","role":"resonance"}},
+      {"key":"limit","name":"Limiter","short_name":"Limit","type":"enum","options":["Off","On"],"default":1,"viz":false},
+      {"key":"djf","name":"DJ Filter","short_name":"DJFlt","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"ftype","name":"DJ Filter Type","short_name":"DJTyp","type":"enum","options":["HPF","BP","LPF"],"default":0,"viz":false},
+      {"key":"mlocut","name":"Master Low Cut","short_name":"LoCut","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"inch","name":"Last Note Ch","short_name":"Ch","type":"int","min":0,"max":16,"step":1,"default":0,"access":"read","display":"big"},
+      {"key":"innote","name":"Last Note Number","short_name":"Note","type":"int","min":0,"max":127,"step":1,"default":0,"access":"read","display":"big"},
+      {"key":"invel","name":"Last Velocity","short_name":"Vel","type":"int","min":0,"max":127,"step":1,"default":0,"access":"read","display":"big"},
+      {"key":"incount","name":"Notes Received","short_name":"Notes","type":"int","min":0,"max":999,"step":1,"default":0,"access":"read","display":"big"},
+      {"key":"msgtype","name":"Last Message","short_name":"Msg","type":"enum","options":["-","CC","Prog","ChPres","Bend","Sys"],"default":0,"access":"read","display":"big"},
+      {"key":"msgch","name":"Message Ch","short_name":"Ch","type":"int","min":0,"max":16,"step":1,"default":0,"access":"read","display":"big"},
+      {"key":"msgd1","name":"Message Data 1","short_name":"D1","type":"int","min":0,"max":127,"step":1,"default":0,"access":"read","display":"big"},
+      {"key":"msgd2","name":"Message Data 2","short_name":"D2","type":"int","min":0,"max":127,"step":1,"default":0,"access":"read","display":"big"}
+    ]
   }
 }
