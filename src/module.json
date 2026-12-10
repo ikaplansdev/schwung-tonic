@@ -1,0 +1,17 @@
+{
+  "id": "tonic",
+  "name": "Tonic",
+  "abbrev": "TONIC",
+  "version": "0.1.0",
+  "description": "FM1-TONIC's 8-voice drum engine with its reverb, tape delay, chorus, distortion, glue and master compressor/filter/limiter. Pads 1-8 play, pads 9-16 accent.",
+  "author": "Luigi Rossi (FM1-TONIC engine), Eric Lewis (libpo32); Schwung port",
+  "license": "GPL-3.0-only",
+  "api_version": 2,
+  "dsp": "dsp.so",
+  "capabilities": {
+    "chainable": true,
+    "component_type": "sound_generator",
+    "audio_out": true,
+    "midi_in": true
+  }
+}
