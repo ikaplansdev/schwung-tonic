@@ -13,11 +13,25 @@ mkdir -p build/test
 
 ./scripts/build.sh host
 CFLAGS="-O2 -std=gnu11 -Wall -Isrc/dsp"
+# FM1's source of factory kit 1: Load Kit must turn it into that kit's 8 drums
+ROSTOMA="$FM1_DIR/tests/fixtures/Rostoma_Hieroglycepha__121_.mtpreset"
+[ -f "$ROSTOMA" ] || ROSTOMA=
+
+echo "== kitfile (.mtpreset -> voices)"
+# shellcheck disable=SC2086
+${CC:-cc} $CFLAGS -Ivendor/fm1-tonic/dsp/po32 tests/kitfile_test.c src/dsp/kitfile.c vendor/libpo32/po32_patch_import.c \
+    -lm -o build/test/kitfile_test
+./build/test/kitfile_test
+if [ -n "$ROSTOMA" ]; then
+    ./build/test/kitfile_test "$ROSTOMA" vendor/fm1-tonic/presets/01_Marchiav.tnp
+else
+    echo "(FM1 packing check skipped: no $FM1_DIR/tests/fixtures)"
+fi
 
 echo "== module_test (host)"
 # shellcheck disable=SC2086
-${CC:-cc} $CFLAGS -rdynamic tests/module_test.c -o build/test/module_test -ldl
-./build/test/module_test build/host/dsp.so build/test/contract.json
+${CC:-cc} $CFLAGS -rdynamic tests/module_test.c -o build/test/module_test -ldl -pthread
+./build/test/module_test build/host/dsp.so build/test/contract.json $ROSTOMA
 
 echo "== module.json carries what the module serves"
 python3 scripts/gen_module_json.py build/test/contract.json --check
@@ -40,7 +54,8 @@ if [ -f "$CHAIN/chain_params.c" ]; then
     mkdir -p build/test/shim && printf '#include <stdlib.h>\n' > build/test/shim/malloc.h   # chain_internal.h wants glibc's
     python3 -c 'import json, sys
 for p in json.load(open(sys.argv[1]))["chainParams"]:
-    print(p["key"], p["type"], p.get("min", 0), p.get("max", 0), len(p.get("options", [])))' build/test/contract.json \
+    if p["type"] != "filepath":   # the chain keeps no knob for a file (chain_params.c: "a filepath is not a knob")
+        print(p["key"], p["type"], p.get("min", 0), p.get("max", 0), len(p.get("options", [])))' build/test/contract.json \
         > build/test/chain_keys.txt
     ${CC:-cc} -std=gnu11 -w -Ibuild/test/shim -I"$SCHWUNG_DIR/src" -I"$SCHWUNG_DIR/src/host" -I"$CHAIN" \
         tests/chain_keys.c "$CHAIN/chain_params.c" "$CHAIN/chain_json.c" -lm -o build/test/chain_keys
@@ -60,8 +75,8 @@ if command -v qemu-aarch64 >/dev/null 2>&1 && command -v "${CROSS}gcc" >/dev/nul
     echo "== module_test (aarch64 under qemu)"
     ./scripts/build.sh >/dev/null
     # shellcheck disable=SC2086
-    ${CROSS}gcc $CFLAGS -rdynamic tests/module_test.c -o build/test/module_test.arm64 -ldl
-    QEMU_LD_PREFIX=${QEMU_LD_PREFIX:-/usr/aarch64-linux-gnu} qemu-aarch64 build/test/module_test.arm64 build/dsp.so | grep -v '^render'
+    ${CROSS}gcc $CFLAGS -rdynamic tests/module_test.c -o build/test/module_test.arm64 -ldl -pthread
+    QEMU_LD_PREFIX=${QEMU_LD_PREFIX:-/usr/aarch64-linux-gnu} qemu-aarch64 build/test/module_test.arm64 build/dsp.so build/test/contract.arm64.json $ROSTOMA | grep -v '^render'
 else
     echo "== aarch64 run: skipped (no qemu-aarch64 / ${CROSS}gcc)"
 fi

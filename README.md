@@ -25,6 +25,8 @@ Hitting a pad brings its voice's pages up.
 * **Presets**: the 8 FM1-TONIC factory kits. Loading a kit replaces the voices and
   resets the FX to the kit's own (the factory kits have none saved, so they get FM1's
   factory FX), as the FM-1 does. Kit level, kit pan and Output stay.
+* **Load Kit**: any Microtonic kit file (`.mtpreset`), such as the ones
+  [Patternarium](https://soniccharge.com/patternarium) lets you download. See below.
 * Per drum (follows the pad you hit): **Main**, **Osc**, **Noise**, **Tone** (level, pan,
   drive, EQ, low/high cut), **Sends** (reverb, delay, chorus, choke group, ducked by the
   sidechain).
@@ -53,6 +55,34 @@ tempos). A dotted half now fits down to 22.5 BPM, ping-pong down to 45 BPM.
 
 **Output**: *Normal* is the FM-1's own level (6 dB of headroom); *Loud* is full scale with
 +6 dB into the limiter, as the FM-1's OUTPUT LOUD.
+
+## Loading kits from Patternarium
+
+Patternarium breeds Microtonic patterns; every one it shows can be downloaded as a
+`.mtpreset`. Tonic plays the kit in it, its 8 drums converted exactly as FM1-TONIC packs
+its own factory kits (FM1's factory kit 1 was packed from a Microtonic preset, and loading
+that preset here gives back the same 8 drums, bit for bit).
+
+1. Download kits (`.mtpreset` files) from Patternarium on your computer.
+2. Copy the `.mtpreset` files onto the Move: open Schwung's web manager
+   (`http://move.local:7700`), **Files**, and upload them into
+   `UserLibrary/Tonic Kits` (Tonic makes that folder the first time it loads). Any folder
+   under `UserData` works; the browser just opens there.
+3. On Move, open **Load Kit** and click the cell. Turning the jog moves through the files
+   and **each kit is heard as soon as it is highlighted**: play the pads to audition it.
+   Click keeps the kit; **Back puts everything back** as it was before the browser opened,
+   knob edits included.
+
+What is taken from the file: the 8 drums (all 21 sound parameters each, and pan). What is
+not: patterns, tempo, swing and mutes (Move's sequencer plays the drums), and FX, which
+Microtonic files do not have, so the kit gets FM1's factory FX, as a factory kit does. Kit
+level, kit pan and Output stay. The kit's name shows as the preset name and is saved with
+the set, along with its sound; the file is read once, when it is chosen, and is not needed
+afterwards.
+
+A file that is not a Microtonic preset, or is missing a drum, is refused and the kit
+playing stays. The file is read and converted off the audio thread, so browsing does not
+glitch the sound.
 
 ## Building
 
@@ -88,8 +118,14 @@ FM1_DIR=../fm1-tonic SCHWUNG_DIR=../schwung ./tests/run.sh
 
 * `module_test`: no allocation on the audio thread after `create_instance`, exact state
   round trip, MIDI mapping, the MIDI In readouts, kits, pad-press focus, the 0–1000 pitch knob stepping
-  through distinct values, a dotted-half delay echo at 40 BPM, CPU per block; also run on the
+  through distinct values, a dotted-half delay echo at 40 BPM, CPU per block; Load Kit
+  (loading off the audio thread, Back restoring the sound exactly with Back's two writes in
+  either order and with a load still running, a commit while loading, bad files changing
+  nothing, a factory kit winning over a load, the imported kit's name and file in the
+  state, and FM1's source of factory kit 1 giving that kit's drums); also run on the
   aarch64 build under qemu when available.
+* `kitfile_test`: `.mtpreset` parsing on its own: FM1's factory kit 1 against its source
+  file byte for byte, and the files it must refuse.
 * `ref_equivalence`: the module against upstream `engine.c`, all 8 kits, ~190 hits each
   and 30 knob moves across every section, including fine 0–1000 ones. Accented hits match to 1 LSB. Hits at a velocity
   match to a few LSB, because FM1 quantises a hit's velocity to 12 bits before the Pump
@@ -105,7 +141,9 @@ FM1_DIR=../fm1-tonic SCHWUNG_DIR=../schwung ./tests/run.sh
 ## Credits and licence
 
 * Sound engine, effects and master: **FM1-TONIC** by Luigi Rossi, GPL-3.0-only.
-* Drum voice synthesis: **libpo32** by Eric Lewis, MIT (`vendor/fm1-tonic/dsp/po32`).
+* Drum voice synthesis and the Microtonic patch importer: **libpo32** by Eric Lewis, MIT
+  (`vendor/fm1-tonic/dsp/po32`, `vendor/libpo32`).
 * Module: GPL-3.0-only (see `LICENSE`).
 
-Not affiliated with Ableton, Teenage Engineering or Sonic Charge.
+Not affiliated with Ableton, Teenage Engineering or Sonic Charge. Microtonic and
+Patternarium are Sonic Charge's; no Sonic Charge content is included here.

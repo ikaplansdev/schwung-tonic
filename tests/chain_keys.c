@@ -66,6 +66,9 @@ int main(int argc, char **argv)
     fclose(f);
     CHECK(nkeys > 0 && in->synth_param_count == nkeys, "the chain holds %d params, the module serves %d",
           in->synth_param_count, nkeys);
+    if (in->synth_param_count != nkeys)
+        for (int i = 0; i < in->synth_param_count; i++)
+            printf("  chain param %d: %s (type %d)\n", i, in->synth_params[i].key, (int)in->synth_params[i].type);
     CHECK(!find_param_by_key(in, "synth", "t9_pitch") && !find_param_by_key(in, "synth", "t0_pitch"),
           "only drums 1..8 are instances");
     CHECK(!find_param_by_key(in, "synth", "t2_nonsense"), "an undeclared key stays unknown");
