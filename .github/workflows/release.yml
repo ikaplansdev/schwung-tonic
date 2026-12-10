@@ -1,7 +1,7 @@
 name: release
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "[0-9]*"]   # v0.1.0 or 0.1.0
 permissions:
   contents: write
 jobs:
@@ -14,15 +14,17 @@ jobs:
       - name: Check the version matches the tag
         run: |
           V=$(python3 -c 'import json;print(json.load(open("src/module.json"))["version"])')
-          [ "v$V" = "${GITHUB_REF_NAME}" ] || { echo "module.json $V != tag ${GITHUB_REF_NAME}"; exit 1; }
+          [ "$V" = "${GITHUB_REF_NAME#v}" ] || { echo "module.json $V != tag ${GITHUB_REF_NAME}"; exit 1; }
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
           files: dist/tonic-module.tar.gz
       - name: Update release.json
         run: |
+          # The tag is checked out; write release.json on top of the current main, not the tag.
+          git fetch --depth=1 origin main && git checkout -B main FETCH_HEAD
           V=${GITHUB_REF_NAME#v}
           printf '{"version": "%s", "download_url": "https://github.com/%s/releases/download/%s/tonic-module.tar.gz"}\n' \
             "$V" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" > release.json
           git config user.name github-actions && git config user.email github-actions@users.noreply.github.com
-          git add release.json && git commit -m "release.json: $V" && git push origin HEAD:main
+          git add release.json && git commit -m "release.json: $V" && git push origin main
