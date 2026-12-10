@@ -1,0 +1,13 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: luigirossi-music/fm1-tonic, ref: 1599fb95e7ab6d8e4eb69da23dad63ee8d77e160, path: fm1-tonic }
+      - uses: actions/checkout@v4
+        with: { repository: charlesvestal/schwung, path: schwung }
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
+      - run: FM1_DIR=fm1-tonic SCHWUNG_DIR=schwung CROSS_PREFIX=aarch64-linux-gnu- ./tests/run.sh
