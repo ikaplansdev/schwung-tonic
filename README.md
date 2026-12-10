@@ -34,6 +34,15 @@ Hitting a pad brings its voice's pages up.
   compressor, FX volume), **Comp** (threshold, ratio, attack, release, makeup, mix, pump,
   limiter), **Filter** (master filter, DJ filter and its type, master low cut).
 
+**Resolution**: the continuous sound knobs (pitch, decays, mod, noise filter, EQ, level,
+velocity amounts) run 0–1000 instead of the FM-1's 0–127, set straight into the engine's
+16-bit values: 5 per detent, 1 with Shift (pitch about 0.12 semitone at the finest). The
+FM-1 rounds every knob to 128 steps; here pitch no longer jumps about a semitone a step.
+Switch-like knobs (wave, mod mode, filter type) and the FX keep their FM-1 ranges.
+
+**Delay**: the line holds 8 s (the FM-1 holds 2 s, so long synced times got halved at slow
+tempos). A dotted half now fits down to 22.5 BPM, ping-pong down to 45 BPM.
+
 **Output**: *Normal* is the FM-1's own level (6 dB of headroom); *Loud* is full scale with
 +6 dB into the limiter, as the FM-1's OUTPUT LOUD.
 
@@ -59,14 +68,16 @@ FM1_DIR=../fm1-tonic SCHWUNG_DIR=../schwung ./tests/run.sh
 ```
 
 * `module_test`: no allocation on the audio thread after `create_instance`, exact state
-  round trip, MIDI mapping, kits, pad-press focus, CPU per block; also run on the
+  round trip, MIDI mapping, kits, pad-press focus, the 0–1000 pitch knob stepping
+  through distinct values, a dotted-half delay echo at 40 BPM, CPU per block; also run on the
   aarch64 build under qemu when available.
 * `ref_equivalence`: the module against upstream `engine.c`, all 8 kits, ~190 hits each
-  and 27 knob moves across every section. Accented hits match to 1 LSB. Hits at a velocity
+  and 30 knob moves across every section, including fine 0–1000 ones. Accented hits match to 1 LSB. Hits at a velocity
   match to a few LSB, because FM1 quantises a hit's velocity to 12 bits before the Pump
   reads it.
 * `check_contract.mjs`: Schwung's own contract validator, page planner and voice
-  resolver over the module's `ui_hierarchy` / `chain_params`.
+  resolver over the module's `ui_hierarchy` / `chain_params`, and its knob engine's step
+  on the fine knobs (5 a detent, 1 with Shift).
 
 ## Credits and licence
 

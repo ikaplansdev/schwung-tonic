@@ -15,4 +15,12 @@ const plan = planPages({ hierarchy: c.hierarchy, chainParams: c.chainParams });
 for (const p of plan.pages || plan)
     console.log(`page [${p.kind}] ${p.title || p.name || ""}: ${(p.keys || p.slots || []).map(k => typeof k === "string" ? k : k && (k.key || k.name)).join(" ")}`);
 console.log("voices:", voicesOf(c.hierarchy).map(v => `${v.name}/${v.note}`).join(" "));
+
+// The fine sound knobs (0..1000): Schwung's own knob engine should move them 5 a detent, 1 with Shift.
+const { knobStep } = await import(resolve(schwung, "src/shared/knob_engine.mjs"));
+const fine = c.chainParams.filter(p => p.type === "int" && p.max === 1000);
+const meta = fine[0] || {};
+const coarse = knobStep({ value: 500 }, meta, 1, 0) - 500, shift = knobStep({ value: 500 }, meta, 1, 0, true) - 500;
+console.log(`fine knobs: ${fine.length} (${fine.map(p => p.key).join(" ")}); a detent moves ${coarse}, with Shift ${shift}`);
+if (fine.length !== 17 || coarse !== 5 || shift !== 1) bad.push("fine knob stepping");
 process.exit(bad.length ? 1 : 0);

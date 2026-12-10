@@ -27,7 +27,14 @@
 #include "tonic_kits.h"
 
 #define NV 8
-#define DLY_LEN 88200                  /* engine.c: 2 s of delay line */
+/* The delay line. The FM-1 has 2 s (88200, its RAM); fxbus only uses the length to cap the time (a time that does not fit
+ * is halved, and PING needs twice the time), so a longer line plays every time that fit before exactly as before and
+ * keeps the rest: 8 s holds 1/2. down to 22.5 BPM, and 1/2. ping-pong down to 45 BPM. 706 KB. */
+#define DLY_LEN (8 * 44100)
+/* The continuous sound parameters are 16-bit in the engine; the FM-1's knobs reach them in 128 steps (pitch: ~0.94
+ * semitone a step). Here the knob has FINE steps over the same linear range (pitch: ~0.12 semitone); Schwung turns
+ * 0..1000 at 5 a detent, 1 with Shift. Switches and the track / kit / FX / master pots keep the FM-1's 0..127. */
+#define FINE 1000
 #define NOTE_NORMAL 36                 /* pads 1-8 of a Move drum track */
 #define NOTE_ACCENT 44                 /* pads 9-16: the same voices, accented */
 #define ACCENT_Q7 88                   /* sequencer.c: a normal step is 88/127 of an accent */
@@ -155,6 +162,10 @@ static void apply_sc(inst_t *s)
 
 static int clampi(int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; }
 
+static int is_fine(int k) { return k < TN_NPARAMS && tonic_param(0, k)->max == 127; }
+static int to_fine(uint16_t val) { return (int)(((uint32_t)val * FINE + 32767u) / 65535u); }
+static uint16_t from_fine(int k) { return (uint16_t)(((uint32_t)k * 65535u + FINE / 2) / FINE); }   /* to_fine(from_fine(k)) == k */
+
 /* one per-voice knob, 0..its max */
 static void set_vpot(inst_t *s, int v, int k, int pot)
 {
@@ -165,6 +176,12 @@ static void set_vpot(inst_t *s, int v, int k, int pot)
     case K_CHOKE: pot = clampi(pot, 0, 1); s->vp[v][k] = (uint8_t)pot; apply_choke(s); return;
     case K_DUCK: pot = clampi(pot, 0, 1); s->vp[v][k] = (uint8_t)pot; apply_sc(s); return;
     default:
+        if (is_fine(k)) {
+            uint16_t val = from_fine(clampi(pot, 0, FINE));
+            tonic_set(&s->tn, v, k, val);
+            s->vp[v][k] = (uint8_t)tonic_val_to_pot(k, val);
+            return;
+        }
         pot = clampi(pot, 0, tonic_param(v, k)->max);
         tonic_set_pot(&s->tn, v, k, pot);
         break;
@@ -639,8 +656,9 @@ static int emit_chain_params(char *b, int n)
 {
     int i, o = snprintf(b, n, "[");
     for (i = 0; i < NVK && o < n; i++) {
-        int max = i < TN_NPARAMS ? tonic_param(0, i)->max : i >= K_CHOKE ? 1 : 127;
-        int def = i < TN_NPARAMS ? tonic_param(0, i)->def : i == K_PAN || i == K_HI ? (i == K_PAN ? 64 : 127) : 0;
+        int max = is_fine(i) ? FINE : i < TN_NPARAMS ? tonic_param(0, i)->max : i >= K_CHOKE ? 1 : 127;
+        int def = is_fine(i) ? to_fine(tonic_init_val(i)) : i < TN_NPARAMS ? tonic_param(0, i)->def
+                : i == K_PAN ? 64 : i == K_HI ? 127 : 0;
         o += emit_one(b + o, n - o, i == 0, VKEY[i], &VMETA[i], max, def);
     }
     for (i = 0; i < NGK && o < n; i++) {
@@ -671,7 +689,8 @@ static int get_param(void *p, const char *key, char *buf, int n)
     }
     if (!strcmp(key, "focused_voice")) return snprintf(buf, n, "%d", s->focused + 1);
     if (!strcmp(key, "pad_press")) return snprintf(buf, n, "0");
-    if (parse_key(s, key, &v, &k, &kit)) return snprintf(buf, n, "%d", kit ? gget(s, k) : s->vp[v][k]);
+    if (parse_key(s, key, &v, &k, &kit))
+        return snprintf(buf, n, "%d", kit ? gget(s, k) : is_fine(k) ? to_fine(s->tn.p[v][k]) : s->vp[v][k]);
     return -1;
 }
 

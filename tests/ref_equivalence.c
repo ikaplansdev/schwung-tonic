@@ -85,7 +85,7 @@ static void unpack(const uint8_t *b)
 /* one scripted change, applied to both sides at a block */
 typedef struct { int blk; const char *key; int val; int t, v, i; } ev_t;
 #define S(b, k, val, t, v, i) {b, k, val, t, v, i}
-enum { T_CHORUS = 100, T_CHOKE, T_SC };
+enum { T_CHORUS = 100, T_CHOKE, T_SC, T_FINE };   /* T_FINE: a 0..1000 sound knob = engine_tonic_set16 of the same 16-bit value */
 static const ev_t EVS[] = {
     S(40, "krev", 50, T_MIX, PART_909, MX_REV),
     S(60, "kdly", 70, T_MIX, PART_909, MX_DLY),
@@ -107,7 +107,9 @@ static const ev_t EVS[] = {
     S(230, "t3_hicut", 60, T_909, 2, TN_POT_HISH),
     S(240, "klevel", 80, T_MIX, PART_909, MX_LEVEL),
     S(250, "mlocut", 50, T_MST, 0, MST_LOCUT),
-    S(260, "t2_pitch", 90, T_909, 1, TNP_OSCFREQ),
+    S(260, "t2_pitch", 712, T_FINE, 1, TNP_OSCFREQ),
+    S(265, "t5_nedcy", 333, T_FINE, 4, TNP_NENVDCY),
+    S(266, "t1_mamt", 901, T_FINE, 0, TNP_MODAMT),
     S(270, "t3_choke", 1, T_CHOKE, 0, 0),
     S(270, "t4_choke", 1, T_CHOKE, 0, 0),
     S(280, "scamt", 100, T_SC, 0, 0),
@@ -193,6 +195,7 @@ int main(int argc, char **argv)
                 snprintf(val, sizeof val, "%d", EVS[e].val);
                 api->set_param(m, EVS[e].key, val);
                 if (EVS[e].t == T_CHORUS) engine_set_chorus(EVS[e].val);
+                else if (EVS[e].t == T_FINE) engine_tonic_set16(EVS[e].v, EVS[e].i, (uint16_t)((EVS[e].val * 65535u + 500u) / 1000u));
                 else if (EVS[e].t == T_CHOKE) { choke |= 1 << (EVS[e].key[1] - '1'); engine_tonic_choke(choke); }
                 else if (EVS[e].t == T_SC) {
                     if (EVS[e].key[0] == 't') duck |= 1 << (EVS[e].key[1] - '1');

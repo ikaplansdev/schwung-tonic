@@ -31,7 +31,8 @@ static int fails;
 #define CHECK(c, ...) do { if (!(c)) { int ar_ = armed; armed = 0; fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
                                        printf(__VA_ARGS__); printf("\n"); armed = ar_; } } while (0)
 
-static float bpm(void) { return 128.0f; }
+static float tempo = 128.0f;
+static float bpm(void) { return tempo; }
 
 static void note(void *m, int n, int v)
 {
@@ -151,6 +152,26 @@ int main(int argc, char **argv)
     api->set_param(a, "pitch", "77");
     CHECK(geti(a, "t4_pitch") == 77, "bare keys address the focused voice");
 
+    /* ---- the continuous sound knobs: 0..1000 over the 16-bit value, every step its own value ---- */
+    {
+        int bad = 0, prev = -1;
+        for (i = 0; i <= 1000; i++) {
+            char v[8];
+            snprintf(v, sizeof v, "%d", i);
+            api->set_param(a, "t1_pitch", v);
+            bad += geti(a, "t1_pitch") != i;
+            getp(a, "state", st1, sizeof st1);
+            st1[6 + 8] = 0;                       /* "TN2:" kit, then voice 1: wave (4 hex), pitch (4 hex) */
+            k = (int)strtol(st1 + 6 + 4, 0, 16);
+            bad += k <= prev;
+            prev = k;
+        }
+        CHECK(!bad, "%d of 1001 pitch steps did not read back or did not move the 16-bit value", bad);
+        CHECK(geti(a, "t1_wave") <= 2 && geti(a, "t1_pan") <= 127, "switches and pots keep their ranges");
+        api->set_param(a, "t1_pitch", "5000");
+        CHECK(geti(a, "t1_pitch") == 1000, "clamped to 1000");
+    }
+
     /* ---- state round trip ---- */
     srand(7);
     for (i = 0; i < NKNOBS; i++) {
@@ -182,6 +203,42 @@ int main(int argc, char **argv)
             same &= !memcmp(oa, ob, sizeof oa);
         }
         CHECK(same, "a restored state sounds the same");
+    }
+
+    /* ---- the delay holds 1/2. at 40 BPM: the echo lands at 3 beats = 4.5 s, not halved to 2.25 s ---- */
+    {
+        void *wet, *dry;
+        int16_t ow[256], od[256];
+        int blk, onset = -1;
+        armed = 0;
+        tempo = 40.0f;
+        wet = api->create_instance(".", "{}");
+        dry = api->create_instance(".", "{}");
+        armed = 1;
+        api->set_param(wet, "kdly", "127");
+        api->set_param(wet, "dltime", "12"); api->set_param(dry, "dltime", "12");
+        api->set_param(wet, "dltype", "0"); api->set_param(dry, "dltype", "0");
+        api->set_param(wet, "dlfdbk", "0"); api->set_param(dry, "dlfdbk", "0");
+        energy(wet, 400); energy(dry, 400);       /* the delay time settles */
+        note(wet, 44, 127); note(dry, 44, 127);
+        for (blk = 0; blk < 2500 && onset < 0; blk++) {
+            api->render_block(wet, ow, 128);
+            api->render_block(dry, od, 128);
+            for (i = 0; i < 256; i++)
+                if (abs(ow[i] - od[i]) > 64) { onset = blk; break; }
+        }
+        {
+            double sec = onset * 128 / 44100.0;
+            armed = 0;
+            printf("delay 1/2. at 40 BPM: echo at %.3f s (3 beats = 4.500 s)\n", sec);
+            armed = 1;
+            CHECK(onset > 0 && sec > 4.4 && sec < 4.6, "echo at %.3f s", sec);
+        }
+        armed = 0;
+        api->destroy_instance(wet);
+        api->destroy_instance(dry);
+        tempo = 128.0f;
+        armed = 1;
     }
 
     /* ---- the worst block ---- */
