@@ -31,10 +31,10 @@ mkdir -p "$GEN" build/host dist
 python3 $V/tools/gen_drum_tables.py "$GEN/x0x_drum_tables.h" >/dev/null
 python3 scripts/gen_kits.py "$GEN/tonic_kits.h" $V/presets/*.tnp
 
-SRC="src/dsp/tonic_plugin.c $V/dsp/tonic.c $V/dsp/po32/po32_synth.c $V/dsp/fxbus.c $V/dsp/master.c $V/dsp/drum_tables.c"
+SRC="src/dsp/tonic_plugin.c src/dsp/kitfile.c vendor/libpo32/po32_patch_import.c $V/dsp/tonic.c $V/dsp/po32/po32_synth.c $V/dsp/fxbus.c $V/dsp/master.c $V/dsp/drum_tables.c"
 # -ffp-contract=off: no fused multiply-add, as the FM-1 firmware is built (bit-identical across targets)
 CFLAGS="-O2 -std=gnu11 -fPIC -shared -ffp-contract=off -fvisibility=hidden -Wall -Wno-unused-function
-        -Wl,--no-undefined -Isrc/dsp -I$V/dsp -I$GEN"
+        -Wl,--no-undefined -pthread -Isrc/dsp -I$V/dsp -I$V/dsp/po32 -I$GEN"
 
 if [ "$1" = host ]; then
     # shellcheck disable=SC2086

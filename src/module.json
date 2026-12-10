@@ -2,7 +2,7 @@
   "id": "tonic",
   "name": "Tonic",
   "abbrev": "TONIC",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "FM1-TONIC's 8-voice drum engine with its reverb, tape delay, chorus, distortion, glue and master compressor/filter/limiter. Pads 1-8 play, pads 9-16 accent.",
   "author": "Luigi Rossi (FM1-TONIC engine), Eric Lewis (libpo32); Schwung port",
   "license": "GPL-3.0-only",
@@ -38,7 +38,14 @@
             "LT",
             "RS"
           ],
+          "child_key_overrides": {
+            "kitfile": "kitfile"
+          },
           "params": [
+            {
+              "level": "load",
+              "label": "Load Kit"
+            },
             {
               "level": "osc",
               "label": "Osc"
@@ -93,6 +100,12 @@
             "dist",
             "level",
             "pan"
+          ]
+        },
+        "load": {
+          "name": "Load Kit",
+          "knobs": [
+            "kitfile"
           ]
         },
         "osc": {
@@ -223,6 +236,109 @@
             "msgch",
             "msgd1",
             "msgd2"
+          ],
+          "params": [
+            {
+              "key": "inch",
+              "name": "Last Note Ch",
+              "short_name": "Ch",
+              "type": "int",
+              "min": 0,
+              "max": 16,
+              "step": 1,
+              "default": 0,
+              "access": "read",
+              "display": "big"
+            },
+            {
+              "key": "innote",
+              "name": "Last Note Number",
+              "short_name": "Note",
+              "type": "int",
+              "min": 0,
+              "max": 127,
+              "step": 1,
+              "default": 0,
+              "access": "read",
+              "display": "big"
+            },
+            {
+              "key": "invel",
+              "name": "Last Velocity",
+              "short_name": "Vel",
+              "type": "int",
+              "min": 0,
+              "max": 127,
+              "step": 1,
+              "default": 0,
+              "access": "read",
+              "display": "big"
+            },
+            {
+              "key": "incount",
+              "name": "Notes Received",
+              "short_name": "Notes",
+              "type": "int",
+              "min": 0,
+              "max": 999,
+              "step": 1,
+              "default": 0,
+              "access": "read",
+              "display": "big"
+            },
+            {
+              "key": "msgtype",
+              "name": "Last Message",
+              "short_name": "Msg",
+              "type": "enum",
+              "options": [
+                "-",
+                "CC",
+                "Prog",
+                "ChPres",
+                "Bend",
+                "Sys"
+              ],
+              "default": 0,
+              "access": "read",
+              "display": "big"
+            },
+            {
+              "key": "msgch",
+              "name": "Message Ch",
+              "short_name": "Ch",
+              "type": "int",
+              "min": 0,
+              "max": 16,
+              "step": 1,
+              "default": 0,
+              "access": "read",
+              "display": "big"
+            },
+            {
+              "key": "msgd1",
+              "name": "Message Data 1",
+              "short_name": "D1",
+              "type": "int",
+              "min": 0,
+              "max": 127,
+              "step": 1,
+              "default": 0,
+              "access": "read",
+              "display": "big"
+            },
+            {
+              "key": "msgd2",
+              "name": "Message Data 2",
+              "short_name": "D2",
+              "type": "int",
+              "min": 0,
+              "max": 127,
+              "step": 1,
+              "default": 0,
+              "access": "read",
+              "display": "big"
+            }
           ]
         }
       }
@@ -295,6 +411,7 @@
       {"key":"djf","name":"DJ Filter","short_name":"DJFlt","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
       {"key":"ftype","name":"DJ Filter Type","short_name":"DJTyp","type":"enum","options":["HPF","BP","LPF"],"default":0,"viz":false},
       {"key":"mlocut","name":"Master Low Cut","short_name":"LoCut","type":"int","min":0,"max":127,"step":1,"default":0,"viz":false},
+      {"key":"kitfile","name":"Load Kit","short_name":"Load","type":"filepath","root":"/data/UserData","start_path":"/data/UserData/UserLibrary/Tonic Kits","filter":".mtpreset","live_preview":true,"browser_hooks":{"on_open":[{"key":"kitbrowse","value":"open"}],"on_commit":[{"key":"kitbrowse","value":"commit"}],"on_cancel":[{"key":"kitbrowse","value":"cancel"}]},"default":"","viz":false},
       {"key":"inch","name":"Last Note Ch","short_name":"Ch","type":"int","min":0,"max":16,"step":1,"default":0,"access":"read","display":"big"},
       {"key":"innote","name":"Last Note Number","short_name":"Note","type":"int","min":0,"max":127,"step":1,"default":0,"access":"read","display":"big"},
       {"key":"invel","name":"Last Velocity","short_name":"Vel","type":"int","min":0,"max":127,"step":1,"default":0,"access":"read","display":"big"},

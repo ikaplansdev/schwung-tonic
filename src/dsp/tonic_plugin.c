@@ -11,20 +11,40 @@
  *   - velocity: the FM-1 sequencer's normal step (64) and accent (127). Pads 1-8 (notes 36-43) play the
  *     8 voices at up to the normal level, pads 9-16 (notes 44-51) play the same voices accented;
  *   - the BD is the master PUMP's key;
- *   - kits: the 8 factory .tnp kits, unpacked as project_preset_unpack does (FX trailer or factory FX).
+ *   - kits: the 8 factory .tnp kits, unpacked as project_preset_unpack does (FX trailer or factory FX), and
+ *     Load Kit: any Microtonic .mtpreset (Patternarium's downloads), packed as FM1's tools/tnp_pack.c does and
+ *     then played as a kit without a trailer is.
  *
- * Realtime: every entry point but create/destroy runs on the audio callback. Nothing here allocates,
- * locks or touches a file after create_instance. */
+ * Realtime: every entry point but create/destroy runs on the audio callback. Nothing there allocates, locks,
+ * waits or touches a file: a kit file is read and parsed by the loader thread (create_instance starts it,
+ * SCHED_OTHER), and the two sides hand paths and kits over through sequence-numbered slots, never a lock. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <pthread.h>
+#include <sched.h>
+#include <semaphore.h>
+#include <unistd.h>
+#include <sys/stat.h>
 #include "plugin_api_v1.h"
 #include "tonic.h"
 #include "fxbus.h"
 #include "master.h"
 #include "fastmath.h"
 #include "tonic_kits.h"
+#include "kitfile.h"
+
+/* glibc 2.34 moved the thread calls into libc under a new version; on aarch64 the GLIBC_2.17 one is the same
+ * function (same address). Asking for 2.17 keeps dsp.so loadable on a Move whose glibc predates 2.34. */
+#if defined(__aarch64__) && defined(__GLIBC__)
+__asm__(".symver pthread_create,pthread_create@GLIBC_2.17");
+__asm__(".symver pthread_join,pthread_join@GLIBC_2.17");
+__asm__(".symver sem_init,sem_init@GLIBC_2.17");
+__asm__(".symver sem_destroy,sem_destroy@GLIBC_2.17");
+__asm__(".symver sem_post,sem_post@GLIBC_2.17");
+__asm__(".symver sem_wait,sem_wait@GLIBC_2.17");
+#endif
 
 #define NV 8
 /* The delay line. The FM-1 has 2 s (88200, its RAM); fxbus only uses the length to cap the time (a time that does not fit
@@ -40,6 +60,8 @@
 #define ACCENT_Q7 88                   /* sequencer.c: a normal step is 88/127 of an accent */
 #define PRESS_WINDOW 16                /* blocks (~46 ms) a pad-press vouch and its note may be apart */
 #define STATE_TAG "TN2:"
+#define KF_PATH 256                    /* a kit file's path, NUL included */
+#define KIT_DIR "/data/UserData/UserLibrary/Tonic Kits"
 
 /* ---------------------------------------------------------------- keys --- */
 /* per-voice knobs: tonic's 21 sound pots (its own order), then the track's pan and sends, the shelving
@@ -96,7 +118,31 @@ typedef struct {
     int msg_type, msg_ch, msg_d1, msg_d2;   /* msg_type: M_* */
     float l[TN_MAX_BLOCK], r[TN_MAX_BLOCK], rv[TN_MAX_BLOCK], dl[TN_MAX_BLOCK], ch[TN_MAX_BLOCK];
     float ol[TN_MAX_BLOCK], or_[TN_MAX_BLOCK];
+    /* Load Kit */
+    char kpath[KF_PATH], kname[KF_NAME];   /* the loaded .mtpreset ("" = the factory kit s->kit) */
+    char want[KF_PATH];                  /* the last file asked for, shown while it loads */
+    int kstat;                           /* KS_* */
+    uint32_t gen, res_seen;              /* the request a result must answer; the last result taken */
+    int snap_on;                         /* the browser is open: snap holds the sound from before it */
+    char snap_path[KF_PATH];
+    char snap[4 + 2 + NV * (TN_NPARAMS * 4 + (NVK - TN_NPARAMS) * 2) + NGK * 2 + 2 + 2 * KF_NAME + 2 * KF_PATH];
+    struct loader *ld;
 } inst_t;
+enum { KS_OK, KS_LOADING, KS_ERROR };
+
+/* The loader thread's hand-off. Each direction is one writer and one reader, published by a sequence number
+ * (odd while being written): the reader copies, then checks the number did not move, and retries or skips. */
+typedef struct loader {
+    pthread_t th;
+    sem_t go;
+    int running, quit;
+    uint32_t req_seq, req_gen;           /* audio thread -> loader */
+    char req[KF_PATH];
+    uint32_t res_seq, res_gen;           /* loader -> audio thread */
+    int res_err;
+    uint8_t res_v[KF_VOICES];
+    char res_name[KF_NAME], res_path[KF_PATH];
+} loader_t;
 
 static const host_api_v1_t *g_host;
 
@@ -276,24 +322,21 @@ static uint32_t rd16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] 
 /* project_preset_unpack's sound half: the 8 voices (and their choke / duck flags), the trailer's FX,
  * master, sends, cuts, chorus and sidechain, or the factory FX when there is no trailer. The kit level and
  * pan and the output stay (FM-1: "Settings, MIX ... stay"). */
-static void kit_apply(inst_t *s, int k)
+static void kit_set(inst_t *s, const uint8_t *voices, const uint8_t *f, int ver)
 {
-    const tonic_kit_t *kt = &TONIC_KITS[k];
-    const uint8_t *f = kt->trailer;
     int v, j;
-    s->kit = k;
     for (v = 0; v < NV; v++) {
-        const uint8_t *o = kt->voices + 44 * v;
+        const uint8_t *o = voices + 44 * v;
         for (j = 0; j < TN_NPARAMS; j++)
             set_v16(s, v, j, (uint16_t)rd16(o + 2 * j));
         set_vpot(s, v, K_PAN, o[42] > 127 ? 127 : o[42]);
         s->vp[v][K_CHOKE] = o[43] & 1u;
         s->vp[v][K_DUCK] = (o[43] >> 1) & 1u;
-        set_vpot(s, v, K_REV, kt->trailer_ver >= 2 ? f[80 + v] : 0);
-        set_vpot(s, v, K_DLY, kt->trailer_ver >= 2 ? f[88 + v] : 0);
-        set_vpot(s, v, K_LO, kt->trailer_ver >= 3 ? f[96 + v] : 0);
-        set_vpot(s, v, K_HI, kt->trailer_ver >= 3 ? 127 - (f[104 + v] > 127 ? 127 : f[104 + v]) : 127);   /* stored as the cut */
-        set_vpot(s, v, K_CHO, kt->trailer_ver >= 4 ? f[113 + v] : 0);
+        set_vpot(s, v, K_REV, ver >= 2 ? f[80 + v] : 0);
+        set_vpot(s, v, K_DLY, ver >= 2 ? f[88 + v] : 0);
+        set_vpot(s, v, K_LO, ver >= 3 ? f[96 + v] : 0);
+        set_vpot(s, v, K_HI, ver >= 3 ? 127 - (f[104 + v] > 127 ? 127 : f[104 + v]) : 127);   /* stored as the cut */
+        set_vpot(s, v, K_CHO, ver >= 4 ? f[113 + v] : 0);
     }
     if (f) {
         uint8_t m[MST_NPARAMS];
@@ -312,10 +355,165 @@ static void kit_apply(inst_t *s, int k)
         s->g[G_SCAMT] = 0;
         s->g[G_SCSRC] = 0;
     }
-    set_gpot(s, G_CHO, kt->trailer_ver >= 4 ? f[112] : 0);
+    set_gpot(s, G_CHO, ver >= 4 ? f[112] : 0);
     apply_choke(s);
     apply_sc(s);
 }
+
+static void kit_apply(inst_t *s, int k)
+{
+    s->kit = k;
+    s->kpath[0] = s->kname[0] = 0;
+    s->gen++;                             /* a load still in flight is now stale */
+    if (s->kstat == KS_LOADING)
+        s->kstat = KS_OK;
+    kit_set(s, TONIC_KITS[k].voices, TONIC_KITS[k].trailer, TONIC_KITS[k].trailer_ver);
+}
+
+/* ------------------------------------------------------------- Load Kit --- */
+/* The loader thread: waits for a path, reads and parses the file (kitfile.c), publishes the 8 voice records.
+ * It never touches the instance; the audio thread applies a result only if it answers the latest request. */
+static void *loader_main(void *p)
+{
+    loader_t *ld = p;
+    uint32_t done = 0;
+    /* where Load Kit opens, made the first time on a device (writable by the web manager's uploads) */
+    if (!access("/data/UserData/UserLibrary", F_OK) && !mkdir(KIT_DIR, 0777))
+        chmod(KIT_DIR, 0777);
+    for (;;) {
+        char path[KF_PATH], name[KF_NAME];
+        uint8_t v[KF_VOICES];
+        uint32_t seq, gen, r;
+        int err;
+        if (sem_wait(&ld->go))
+            continue;                          /* EINTR */
+        if (__atomic_load_n(&ld->quit, __ATOMIC_ACQUIRE))
+            break;
+        for (;;) {                             /* the latest request, read whole */
+            seq = __atomic_load_n(&ld->req_seq, __ATOMIC_ACQUIRE);
+            if (!(seq & 1)) {
+                memcpy(path, ld->req, sizeof path);
+                gen = ld->req_gen;
+                __atomic_thread_fence(__ATOMIC_ACQUIRE);
+                if (__atomic_load_n(&ld->req_seq, __ATOMIC_RELAXED) == seq)
+                    break;
+            }
+            sched_yield();
+        }
+        if (seq == done)
+            continue;                          /* posted twice, asked once */
+        done = seq;
+        path[KF_PATH - 1] = 0;
+        memset(v, 0, sizeof v);
+        name[0] = 0;
+        err = kitfile_load(path, v, name);
+        r = ld->res_seq;
+        __atomic_store_n(&ld->res_seq, r + 1, __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        ld->res_gen = gen;
+        ld->res_err = err;
+        memcpy(ld->res_v, v, sizeof v);
+        memcpy(ld->res_name, name, sizeof name);
+        memcpy(ld->res_path, path, sizeof path);
+        __atomic_store_n(&ld->res_seq, r + 2, __ATOMIC_RELEASE);
+    }
+    return NULL;
+}
+
+static loader_t *loader_start(void)
+{
+    loader_t *ld = calloc(1, sizeof *ld);
+    pthread_attr_t a;
+    struct sched_param sp = {0};
+    if (!ld || sem_init(&ld->go, 0, 0)) {
+        free(ld);
+        return NULL;
+    }
+    /* never the caller's priority: an entry point can run at the audio callback's FIFO 70 */
+    pthread_attr_init(&a);
+    pthread_attr_setinheritsched(&a, PTHREAD_EXPLICIT_SCHED);
+    pthread_attr_setschedpolicy(&a, SCHED_OTHER);
+    pthread_attr_setschedparam(&a, &sp);
+    ld->running = !pthread_create(&ld->th, &a, loader_main, ld);
+    pthread_attr_destroy(&a);
+    if (!ld->running) {
+        sem_destroy(&ld->go);
+        free(ld);
+        return NULL;
+    }
+    return ld;
+}
+
+static void loader_stop(loader_t *ld)
+{
+    if (!ld)
+        return;
+    __atomic_store_n(&ld->quit, 1, __ATOMIC_RELEASE);
+    sem_post(&ld->go);
+    pthread_join(ld->th, NULL);
+    sem_destroy(&ld->go);
+    free(ld);
+}
+
+/* audio thread: ask for a file (a newer request makes every older one stale) */
+static void kit_request(inst_t *s, const char *path)
+{
+    loader_t *ld = s->ld;
+    uint32_t q;
+    snprintf(s->want, KF_PATH, "%s", path);
+    s->gen++;
+    if (!ld) {
+        s->kstat = KS_ERROR;
+        return;
+    }
+    q = ld->req_seq;
+    __atomic_store_n(&ld->req_seq, q + 1, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    memcpy(ld->req, s->want, KF_PATH);
+    ld->req_gen = s->gen;
+    __atomic_store_n(&ld->req_seq, q + 2, __ATOMIC_RELEASE);
+    s->kstat = KS_LOADING;
+    sem_post(&ld->go);
+}
+
+/* audio thread, from every entry point: take a finished load if it answers the latest request. An imported
+ * kit is a kit without a trailer: the factory FX and master, as the FM-1 plays a packed .mtpreset. */
+static void kit_poll(inst_t *s)
+{
+    loader_t *ld = s->ld;
+    uint8_t v[KF_VOICES];
+    char name[KF_NAME], path[KF_PATH];
+    uint32_t q, gen;
+    int err;
+    if (!ld || s->kstat != KS_LOADING)
+        return;
+    q = __atomic_load_n(&ld->res_seq, __ATOMIC_ACQUIRE);
+    if ((q & 1) || q == s->res_seen)
+        return;
+    gen = ld->res_gen;
+    err = ld->res_err;
+    memcpy(v, ld->res_v, sizeof v);
+    memcpy(name, ld->res_name, sizeof name);
+    memcpy(path, ld->res_path, sizeof path);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&ld->res_seq, __ATOMIC_RELAXED) != q)
+        return;                                /* being rewritten: next time */
+    s->res_seen = q;
+    if (gen != s->gen)
+        return;                                /* an older request's answer */
+    if (err) {
+        s->kstat = KS_ERROR;
+        return;
+    }
+    kit_set(s, v, NULL, 0);
+    name[KF_NAME - 1] = path[KF_PATH - 1] = 0;
+    memcpy(s->kname, name, KF_NAME);
+    memcpy(s->kpath, path, KF_PATH);
+    s->kstat = KS_OK;
+}
+
+/* what the Load Kit cell holds: the file loading, else the file loaded ("" = a factory kit) */
+static const char *kit_file(const inst_t *s) { return s->kstat == KS_LOADING ? s->want : s->kpath; }
 
 /* ------------------------------------------------------------ lifecycle --- */
 static void *create_instance(const char *dir, const char *defaults)
@@ -340,6 +538,7 @@ static void *create_instance(const char *dir, const char *defaults)
     set_gpot(s, G_PAN, 64);
     set_output(s, 0);
     kit_apply(s, 0);
+    s->ld = loader_start();             /* NULL: no Load Kit (a load then reports an error), the rest works */
     return s;
 }
 
@@ -348,6 +547,7 @@ static void destroy_instance(void *p)
     inst_t *s = p;
     if (!s)
         return;
+    loader_stop(s->ld);
     free(s->dly);
     free(s);
 }
@@ -402,6 +602,7 @@ static void on_midi(void *p, const uint8_t *msg, int len, int source)
     (void)source;
     if (len < 1)
         return;
+    kit_poll(s);                               /* a hit right after a load plays the new kit */
     monitor(s, msg, len);
     if (len < 3)
         return;
@@ -434,6 +635,12 @@ static void on_midi(void *p, const uint8_t *msg, int len, int source)
 /* --------------------------------------------------------------- params --- */
 /* "t3_pitch" -> voice 2; "pitch" -> the focused voice. A kit-wide key may come with a voice prefix too
  * (the grid templates a child level's keys); it is the same knob either way. */
+/* a kit-wide key may arrive with the rack's "tN_" in front */
+static const char *unrack(const char *key)
+{
+    return key[0] == 't' && key[1] >= '1' && key[1] <= '8' && key[2] == '_' ? key + 3 : key;
+}
+
 static int parse_key(const inst_t *s, const char *key, int *v, int *k, int *kit)
 {
     int i;
@@ -463,7 +670,21 @@ static int rdhex(const char **x, int nd)
 }
 
 /* state: "TN2:" kit, then per voice 21 x u16 (exact) + 8 x u8 knobs, then the 8 kit knobs, the 16 FX and
- * the 16 master pots, all hex. Validated whole before anything is applied. */
+ * the 16 master pots, all hex. Validated whole before anything is applied. An imported kit appends "N" and its
+ * name, "P" and its file, both hex: a reader that predates them stops at the fixed part and plays the sound. */
+/* hex pairs into a string, up to n - 1 bytes or the first non-pair */
+static const char *rdstr(const char *x, char *d, int n)
+{
+    int o = 0, a, b;
+    while ((a = hexv(x[0])) >= 0 && (b = hexv(x[1])) >= 0) {
+        if (o < n - 1)
+            d[o++] = (char)(a << 4 | b);
+        x += 2;
+    }
+    d[o] = 0;
+    return x;
+}
+
 #define STATE_LEN (4 + 2 + NV * (TN_NPARAMS * 4 + (NVK - TN_NPARAMS) * 2) + NGK * 2)
 static void set_state(inst_t *s, const char *x)
 {
@@ -505,12 +726,20 @@ static void set_state(inst_t *s, const char *x)
     for (i = 0; i < G_MST0; i++)
         set_gpot(s, i, gb[i]);
     apply_master(s, gb + G_MST0);
+    s->kname[0] = s->kpath[0] = 0;
+    if (*x == 'N')
+        x = rdstr(x + 1, s->kname, KF_NAME);
+    if (*x == 'P')
+        x = rdstr(x + 1, s->kpath, KF_PATH);
+    s->gen++;                                  /* this sound replaces whatever was loading */
+    s->kstat = KS_OK;
 }
 
 static int get_state(const inst_t *s, char *buf, int n)
 {
     int v, i, o;
-    if (n <= STATE_LEN)
+    const char *c;
+    if (n <= STATE_LEN + (s->kpath[0] ? 2 + 2 * (int)(strlen(s->kname) + strlen(s->kpath)) : 0))
         return -1;
     o = snprintf(buf, n, STATE_TAG "%02x", s->kit);
     for (v = 0; v < NV; v++) {
@@ -521,14 +750,61 @@ static int get_state(const inst_t *s, char *buf, int n)
     }
     for (i = 0; i < NGK; i++)
         o += snprintf(buf + o, n - o, "%02x", gget(s, i));
+    if (s->kpath[0]) {
+        buf[o++] = 'N';
+        for (c = s->kname; *c; c++)
+            o += snprintf(buf + o, n - o, "%02x", (unsigned char)*c);
+        buf[o++] = 'P';
+        for (c = s->kpath; *c; c++)
+            o += snprintf(buf + o, n - o, "%02x", (unsigned char)*c);
+        buf[o] = 0;
+    }
     return o;
+}
+
+/* Load Kit, as Schwung's file browser drives it (live preview: every highlighted file is set as it is passed;
+ * Back sets the value it opened with again, a click sets the chosen one). Its hooks bracket the visit:
+ *   kitbrowse=open    keep the sound as it is now
+ *   kitfile=<file>    load it; the file the browser opened on (or "") brings the kept sound back, unloaded
+ *   kitbrowse=commit  the chosen kit stays (a load still running finishes)
+ *   kitbrowse=cancel  the kept sound comes back
+ * so passing over ten kits and pressing Back leaves every knob as it was, whichever of Back's two writes comes
+ * first. The file already playing (or loading) is never loaded again; with no visit open (a knob-grid door)
+ * any other file simply loads. */
+static void kit_browse(inst_t *s, const char *op)
+{
+    if (!strcmp(op, "open")) {
+        if (get_state(s, s->snap, sizeof s->snap) > 0) {
+            snprintf(s->snap_path, KF_PATH, "%s", kit_file(s));
+            s->snap_on = 1;
+        }
+    } else if (!strcmp(op, "commit")) {
+        s->snap_on = 0;
+    } else if (!strcmp(op, "cancel") && s->snap_on) {
+        set_state(s, s->snap);
+        s->snap_on = 0;
+    }
+}
+
+static void kit_file_set(inst_t *s, const char *path)
+{
+    if (s->snap_on && (!path[0] || !strcmp(path, s->snap_path))) {
+        set_state(s, s->snap);                 /* back on the kit it opened with: the sound from then */
+        return;
+    }
+    if (!path[0] || strlen(path) >= KF_PATH || !strcmp(path, kit_file(s)))
+        return;                                /* the kit playing or on its way (a commit's own write, say) */
+    kit_request(s, path);
 }
 
 static void set_param(void *p, const char *key, const char *val)
 {
     inst_t *s = p;
     int v, k, kit;
+    kit_poll(s);
     if (!strcmp(key, "state")) { set_state(s, val); return; }
+    if (!strcmp(unrack(key), "kitfile")) { kit_file_set(s, val); return; }
+    if (!strcmp(unrack(key), "kitbrowse")) { kit_browse(s, val); return; }
     if (!strcmp(key, "preset")) {
         k = atoi(val);
         if (k >= 0 && k < TONIC_NKITS)
@@ -564,21 +840,25 @@ static void set_param(void *p, const char *key, const char *val)
 
 /* ---------------------------------------------------------------- UI --- */
 /* The rack is root: 8 voices on notes 36..43, the per-drum pages after it, then the kit-wide pages. Each
- * graphic's knobs sit together in one row of four, and no graphic is split across pages. */
+ * graphic's knobs sit together in one row of four, and no graphic is split across pages. Load Kit has a page of
+ * its own, first after the drum's: its file is kit-wide, so its key is not templated per drum. */
+static int emit_monitor(char *b, int n, int first);
 static int emit_hierarchy(char *b, int n)
 {
-    return snprintf(b, n,
+    int o = snprintf(b, n,
         "{\"pad_layout\":\"drums\",\"levels\":{"
         "\"root\":{\"name\":\"Tonic\",\"list_param\":\"preset\",\"count_param\":\"preset_count\",\"name_param\":\"preset_name\","
         "\"child_count\":8,\"child_label\":\"Drum\",\"child_key_template\":\"t{index}_{key}\",\"child_index_base\":1,"
         "\"child_index_param\":\"focused_voice\",\"child_press_param\":\"pad_press\",\"child_note_base\":36,"
         "\"child_names\":[\"BD\",\"SD\",\"CH\",\"OH\",\"CP\",\"HT\",\"LT\",\"RS\"],"
-        "\"params\":[{\"level\":\"osc\",\"label\":\"Osc\"},{\"level\":\"noise\",\"label\":\"Noise\"},"
+        "\"child_key_overrides\":{\"kitfile\":\"kitfile\"},"
+        "\"params\":[{\"level\":\"load\",\"label\":\"Load Kit\"},{\"level\":\"osc\",\"label\":\"Osc\"},{\"level\":\"noise\",\"label\":\"Noise\"},"
         "{\"level\":\"tone\",\"label\":\"Tone\"},{\"level\":\"sends\",\"label\":\"Sends\"},"
         "{\"level\":\"kit\",\"label\":\"Kit\"},{\"level\":\"reverb\",\"label\":\"Reverb\"},{\"level\":\"delay\",\"label\":\"Delay\"},"
         "{\"level\":\"drive\",\"label\":\"Drive\"},{\"level\":\"comp\",\"label\":\"Comp\"},{\"level\":\"filter\",\"label\":\"Filter\"},"
         "{\"level\":\"midi\",\"label\":\"MIDI In\"}],"
         "\"knobs\":[\"wave\",\"pitch\",\"odcy\",\"mamt\",\"mix\",\"dist\",\"level\",\"pan\"]},"
+        "\"load\":{\"name\":\"Load Kit\",\"knobs\":[\"kitfile\"]},"
         "\"osc\":{\"name\":\"Osc\",\"knobs\":[\"wave\",\"pitch\",\"oatk\",\"odcy\",\"mmode\",\"mrate\",\"mamt\",\"velmod\"]},"
         "\"noise\":{\"name\":\"Noise\",\"knobs\":[\"nfmode\",\"nffreq\",\"nfq\",\"mix\",\"nemode\",\"neatk\",\"nedcy\",\"velns\"]},"
         "\"tone\":{\"name\":\"Tone\",\"knobs\":[\"level\",\"pan\",\"dist\",\"velosc\",\"eqfreq\",\"eqgain\",\"locut\",\"hicut\"]},"
@@ -589,8 +869,38 @@ static int emit_hierarchy(char *b, int n)
         "\"drive\":{\"name\":\"Drive\",\"knobs\":[\"fxdist\",\"drive\",\"glue\",\"vol\"]},"
         "\"comp\":{\"name\":\"Comp\",\"knobs\":[\"thresh\",\"ratio\",\"attack\",\"release\",\"makeup\",\"cmix\",\"pump\",\"limit\"]},"
         "\"filter\":{\"name\":\"Filter\",\"knobs\":[\"fmode\",\"cutoff\",\"reso\",\"mlocut\",\"djf\",\"ftype\"]},"
-        "\"midi\":{\"name\":\"MIDI In\",\"knobs\":[\"inch\",\"innote\",\"invel\",\"incount\",\"msgtype\",\"msgch\",\"msgd1\",\"msgd2\"]}"
-        "}}");
+        "\"midi\":{\"name\":\"MIDI In\",\"knobs\":[\"inch\",\"innote\",\"invel\",\"incount\",\"msgtype\",\"msgch\",\"msgd1\",\"msgd2\"],"
+        "\"params\":[");
+    if (o < n)
+        o += emit_monitor(b + o, n - o, 1);
+    if (o < n)
+        o += snprintf(b + o, n - o, "]}}}");
+    return o;
+}
+
+/* the MIDI In readouts' definitions, comma-separated (first: no leading comma). They are served twice, in
+ * chain_params and inline on their page: an inline definition is what makes Schwung's chain host read
+ * chain_params with its brace-aware parser, the one that skips the Load Kit file browser (a filepath is no
+ * knob) and its hooks; the flat legacy scan it falls back to otherwise would type the file a float knob and
+ * each hook a parameter of its own. */
+static int emit_monitor(char *b, int n, int first)
+{
+    static const char *const nm[NMK][2] = {{"Last Note Ch", "Ch"}, {"Last Note Number", "Note"}, {"Last Velocity", "Vel"},
+                                           {"Notes Received", "Notes"}, {"Last Message", "Msg"}, {"Message Ch", "Ch"},
+                                           {"Message Data 1", "D1"}, {"Message Data 2", "D2"}};
+    static const int mx[NMK] = {16, 127, 127, 999, 0, 16, 127, 127};
+    int i, o = 0;
+    for (i = 0; i < NMK && o < n; i++) {
+        o += snprintf(b + o, n - o, "%s{\"key\":\"%s\",\"name\":\"%s\",\"short_name\":\"%s\",", first && !i ? "" : ",",
+                      MKEY[i], nm[i][0], nm[i][1]);
+        if (o < n && i == MK_TYPE)
+            o += snprintf(b + o, n - o, "\"type\":\"enum\",\"options\":[\"-\",\"CC\",\"Prog\",\"ChPres\",\"Bend\",\"Sys\"]");
+        else if (o < n)
+            o += snprintf(b + o, n - o, "\"type\":\"int\",\"min\":0,\"max\":%d,\"step\":1", mx[i]);
+        if (o < n)
+            o += snprintf(b + o, n - o, ",\"default\":0,\"access\":\"read\",\"display\":\"big\"}");
+    }
+    return o;
 }
 
 typedef struct { const char *name, *sn, *viz; const char *const *opt; int nopt; } meta_t;
@@ -709,19 +1019,14 @@ static int emit_chain_params(char *b, int n)
             continue;                      /* the 808 is gone; the one-knob COMP has no knob on the FM-1 either */
         o += emit_one(b + o, n - o, 0, GKEY[i], &GMETA[i], gmax(i), def);
     }
-    for (i = 0; i < NMK && o < n; i++) {
-        static const char *const nm[NMK][2] = {{"Last Note Ch", "Ch"}, {"Last Note Number", "Note"}, {"Last Velocity", "Vel"},
-                                               {"Notes Received", "Notes"}, {"Last Message", "Msg"}, {"Message Ch", "Ch"},
-                                               {"Message Data 1", "D1"}, {"Message Data 2", "D2"}};
-        static const int mx[NMK] = {16, 127, 127, 999, 0, 16, 127, 127};
-        o += snprintf(b + o, n - o, ",{\"key\":\"%s\",\"name\":\"%s\",\"short_name\":\"%s\",", MKEY[i], nm[i][0], nm[i][1]);
-        if (i == MK_TYPE)
-            o += snprintf(b + o, n - o, "\"type\":\"enum\",\"options\":[\"-\",\"CC\",\"Prog\",\"ChPres\",\"Bend\",\"Sys\"]");
-        else
-            o += snprintf(b + o, n - o, "\"type\":\"int\",\"min\":0,\"max\":%d,\"step\":1", mx[i]);
-        if (o < n)
-            o += snprintf(b + o, n - o, ",\"default\":0,\"access\":\"read\",\"display\":\"big\"}");
-    }
+    if (o < n)                             /* Load Kit: a file browser, auditioning each kit as it is passed */
+        o += snprintf(b + o, n - o,
+            ",{\"key\":\"kitfile\",\"name\":\"Load Kit\",\"short_name\":\"Load\",\"type\":\"filepath\","
+            "\"root\":\"/data/UserData\",\"start_path\":\"" KIT_DIR "\",\"filter\":\".mtpreset\",\"live_preview\":true,"
+            "\"browser_hooks\":{\"on_open\":[{\"key\":\"kitbrowse\",\"value\":\"open\"}],"
+            "\"on_commit\":[{\"key\":\"kitbrowse\",\"value\":\"commit\"}],"
+            "\"on_cancel\":[{\"key\":\"kitbrowse\",\"value\":\"cancel\"}]},\"default\":\"\",\"viz\":false}");
+    o += emit_monitor(b + o, n - o, 0);
     if (o < n)
         o += snprintf(b + o, n - o, "]");
     return o < n ? o : -1;
@@ -745,12 +1050,16 @@ static int get_param(void *p, const char *key, char *buf, int n)
 {
     inst_t *s = p;
     int v, k, kit;
+    kit_poll(s);
     if (!strcmp(key, "ui_hierarchy")) { int o = emit_hierarchy(buf, n); return o < n ? o : -1; }
     if (!strcmp(key, "chain_params")) return emit_chain_params(buf, n);
     if (!strcmp(key, "state")) return get_state(s, buf, n);
     if (!strcmp(key, "preset")) return snprintf(buf, n, "%d", s->kit);
     if (!strcmp(key, "preset_count")) return snprintf(buf, n, "%d", TONIC_NKITS);
-    if (!strcmp(key, "preset_name")) return snprintf(buf, n, "%s", TONIC_KITS[s->kit].name);
+    if (!strcmp(key, "preset_name")) return snprintf(buf, n, "%s", s->kpath[0] ? s->kname : TONIC_KITS[s->kit].name);
+    if (!strcmp(unrack(key), "kitfile")) return snprintf(buf, n, "%s", kit_file(s));
+    if (!strcmp(key, "kit_status"))            /* diagnostics / tests */
+        return snprintf(buf, n, "%s", s->kstat == KS_LOADING ? "loading" : s->kstat == KS_ERROR ? "error" : "ok");
     if (!strncmp(key, "preset_name_", 12)) {
         k = atoi(key + 12);
         return k >= 0 && k < TONIC_NKITS ? snprintf(buf, n, "%s", TONIC_KITS[k].name) : -1;
@@ -769,6 +1078,7 @@ static void render_block(void *p, int16_t *out, int frames)
 {
     inst_t *s = p;
     int i;
+    kit_poll(s);
     if (g_host && g_host->get_bpm) {
         float b = g_host->get_bpm();
         if (b > 20.0f && b < 400.0f)

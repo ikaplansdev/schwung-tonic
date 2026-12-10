@@ -5,21 +5,27 @@
  *     the same audio out;
  *   - MIDI: notes 36-43 and 44-51 play, others and note-offs do not; a kit by index and by name;
  *   - the pad-press vouch moves the focus in either order, a sequenced note alone does not;
+ *   - Load Kit: a .mtpreset loads off the audio thread; browsing (open / preview / cancel / commit, in either
+ *     order against a load still running) leaves the sound exactly as it was on Back; a bad file changes nothing;
+ *     a factory kit picked while a file loads wins; the imported kit survives a state round trip;
  *   - the worst block (8 voices, every effect on) in microseconds, and the contract JSON for the checker.
  *
- *   module_test <module.so> [contract.json]   (tests/run.sh) */
+ *   module_test <module.so> [contract.json [KIT.mtpreset]]   (tests/run.sh; the .mtpreset is FM1's source of
+ *                                                              factory kit 1, whose 8 drums it must match) */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include "plugin_api_v1.h"
 
 /* ---- the allocation trap: the module's malloc resolves to these (the test is linked -rdynamic) ---- */
 extern void *__libc_malloc(size_t), *__libc_calloc(size_t, size_t), *__libc_realloc(void *, size_t);
 extern void __libc_free(void *);
-static int armed, allocs;
+static __thread int armed;   /* per thread: the module's loader thread may allocate, the audio thread may not */
+static int allocs;
 void *malloc(size_t n) { allocs += armed; return __libc_malloc(n); }
 void *calloc(size_t a, size_t b) { allocs += armed; return __libc_calloc(a, b); }
 void *realloc(void *p, size_t n) { allocs += armed; return __libc_realloc(p, n); }
@@ -65,6 +71,198 @@ static const char *const KNOBS[] = {
     "dlfdbk", "dltone", "dllevel", "dlhpf", "dltype", "dlwear", "dlping", "thresh", "ratio", "attack", "release",
     "makeup", "cmix", "pump", "fmode", "cutoff", "reso", "limit", "djf", "ftype", "mlocut", "output"};
 #define NKNOBS ((int)(sizeof KNOBS / sizeof KNOBS[0]))
+
+/* ---- Load Kit ---- */
+static char kdir[64];
+static void write_kit(const char *file, const char *name, int hz)
+{
+    FILE *f = fopen(file, "w");
+    int d;
+    fprintf(f, "MicroTonicPresetV3: {\n\tName = \"%s\"\n\tTempo = 120\n\tDrumPatches: {\n", name);
+    for (d = 1; d <= 8; d++)
+        fprintf(f, "\t\t%d: {\n\t\t\tLevel = -3\n\t\t\tMix = 30\n\t\t\tOscDcy = 250\n\t\t\tOscFreq = %d\n\t\t\tOscWave = Sine\n"
+                   "\t\t\tPan = %d\n\t\t}\n", d, hz + 10 * d, d == 2 ? -50 : 0);
+    fprintf(f, "\t}\n\tPatterns: {\n\t}\n}\n");
+    fclose(f);
+}
+static void kpath(char *b, const char *f) { snprintf(b, 128, "%s/%s", kdir, f); }
+static void getstr(void *m, const char *k, char *b, int n) { if (getp(m, k, b, n) < 0) b[0] = 0; }
+static void settle(void *m)                      /* render until the loader answered (2 s at most) */
+{
+    char st[32];
+    int i;
+    for (i = 0; i < 2000; i++) {
+        struct timespec ms = {0, 1000000};
+        energy(m, 1);
+        getstr(m, "kit_status", st, sizeof st);
+        if (strcmp(st, "loading"))
+            return;
+        nanosleep(&ms, NULL);
+    }
+}
+static void same_state(void *m, const char *want, const char *what)
+{
+    static char now[8192];
+    getp(m, "state", now, sizeof now);
+    CHECK(!strcmp(now, want), "%s: the sound is not the one from before", what);
+}
+
+static void load_kit_tests(const char *rostoma)
+{
+    static char s0[8192], s1[8192];
+    char A[128], B[128], C[128], bad[128], buf[256];
+    void *m;
+    int pa, pb;
+    armed = 0;
+    snprintf(kdir, sizeof kdir, "/tmp/tonic_kits_XXXXXX");
+    if (!mkdtemp(kdir)) { CHECK(0, "mkdtemp"); return; }
+    kpath(A, "Kit A (120).mtpreset"); write_kit(A, "Kit A (120)", 50);
+    kpath(B, "Kit B.mtpreset"); write_kit(B, "Kit B", 200);
+    kpath(C, "Kit C.mtpreset"); write_kit(C, "Kit C", 400);
+    kpath(bad, "Broken.mtpreset");
+    { FILE *f = fopen(bad, "w"); fprintf(f, "MicroTonicPresetV3: {\n\tDrumPatches: {\n\t}\n}\n"); fclose(f); }
+    m = api->create_instance(".", "{}");
+    armed = 1;
+
+    getstr(m, "kitfile", buf, sizeof buf);
+    CHECK(!buf[0], "no kit file at first: '%s'", buf);
+    api->set_param(m, "klevel", "77");
+    api->set_param(m, "kitfile", A);
+    getstr(m, "kitfile", buf, sizeof buf);
+    CHECK(!strcmp(buf, A), "the cell shows the file while it loads");
+    settle(m);
+    getstr(m, "kit_status", buf, sizeof buf);
+    CHECK(!strcmp(buf, "ok"), "loaded: %s", buf);
+    getstr(m, "preset_name", buf, sizeof buf);
+    CHECK(!strcmp(buf, "Kit A"), "the kit's name, tempo off: '%s'", buf);
+    CHECK(geti(m, "t2_pan") == 32 && geti(m, "t1_pan") == 64, "pans from the file: %d %d", geti(m, "t2_pan"), geti(m, "t1_pan"));
+    CHECK(geti(m, "klevel") == 77, "the kit level stays");
+    CHECK(geti(m, "dltype") == 1 && geti(m, "krev") == 0, "no trailer: the factory FX");
+    pa = geti(m, "t1_pitch");
+    note(m, 36, 100);
+    CHECK(energy(m, 40) > 0, "the loaded kit plays");
+    energy(m, 400);
+
+    /* the imported kit in the state, and back */
+    {
+        void *c;
+        armed = 0;
+        c = api->create_instance(".", "{}");
+        armed = 1;
+        getp(m, "state", s0, sizeof s0);
+        api->set_param(c, "state", s0);
+        getstr(c, "preset_name", buf, sizeof buf);
+        CHECK(!strcmp(buf, "Kit A"), "the name survives the state: '%s'", buf);
+        getstr(c, "kitfile", buf, sizeof buf);
+        CHECK(!strcmp(buf, A), "the file survives the state");
+        same_state(c, s0, "state round trip with a kit file");
+        api->set_param(c, "preset", "2");          /* a factory kit forgets the file */
+        getstr(c, "kitfile", buf, sizeof buf);
+        CHECK(!buf[0], "a factory kit clears the file");
+        armed = 0;
+        api->destroy_instance(c);
+        armed = 1;
+    }
+
+    /* bad files: nothing changes */
+    api->set_param(m, "t1_level", "500");
+    getp(m, "state", s0, sizeof s0);
+    api->set_param(m, "kitfile", bad);
+    settle(m);
+    getstr(m, "kit_status", buf, sizeof buf);
+    CHECK(!strcmp(buf, "error"), "a kit with no drums is refused: %s", buf);
+    same_state(m, s0, "a refused kit");
+    api->set_param(m, "kitfile", "/nonexistent/x.mtpreset");
+    settle(m);
+    same_state(m, s0, "a missing file");
+    getstr(m, "kitfile", buf, sizeof buf);
+    CHECK(!strcmp(buf, A), "after an error the cell shows the kit still playing");
+
+    /* browse, pass two kits, Back: everything as it was (Back writes the file it opened on, then the hook) */
+    api->set_param(m, "kitbrowse", "open");
+    api->set_param(m, "kitfile", B); settle(m);
+    pb = geti(m, "t1_pitch");
+    CHECK(pb != pa, "previewing B changes the sound");
+    api->set_param(m, "t3_level", "10");          /* (an edit while browsing is the preview's, Back drops it) */
+    api->set_param(m, "kitfile", C); settle(m);
+    getstr(m, "preset_name", buf, sizeof buf);
+    CHECK(!strcmp(buf, "Kit C"), "previewing C: '%s'", buf);
+    api->set_param(m, "kitfile", A);
+    same_state(m, s0, "Back to the opening file");
+    api->set_param(m, "kitbrowse", "cancel");
+    same_state(m, s0, "Back, then the cancel hook");
+
+    /* Back while a preview is still loading: its answer is thrown away */
+    api->set_param(m, "kitbrowse", "open");
+    api->set_param(m, "kitfile", C);
+    api->set_param(m, "kitbrowse", "cancel");     /* hook first, this time */
+    api->set_param(m, "kitfile", A);
+    { int i; armed = 0; for (i = 0; i < 50; i++) { struct timespec ms = {0, 1000000}; nanosleep(&ms, NULL); } armed = 1; }
+    energy(m, 5);
+    same_state(m, s0, "Back during a load");
+
+    /* from a factory kit: the browser opens on "", Back writes "" */
+    api->set_param(m, "preset", "3");
+    getp(m, "state", s1, sizeof s1);
+    api->set_param(m, "kitbrowse", "open");
+    api->set_param(m, "kitfile", B); settle(m);
+    api->set_param(m, "kitfile", "");
+    api->set_param(m, "kitbrowse", "cancel");
+    same_state(m, s1, "Back to a factory kit");
+    getstr(m, "preset_name", buf, sizeof buf);
+    CHECK(strcmp(buf, "Kit B"), "the factory kit's name is back");
+
+    /* commit: the click writes the highlighted file again, then the hook; a stray cancel after it does nothing */
+    api->set_param(m, "kitbrowse", "open");
+    api->set_param(m, "kitfile", B); settle(m);
+    api->set_param(m, "kitfile", B);
+    api->set_param(m, "kitbrowse", "commit");
+    getp(m, "state", s1, sizeof s1);
+    api->set_param(m, "kitbrowse", "cancel");
+    same_state(m, s1, "a cancel after the commit");
+    CHECK(geti(m, "t1_pitch") == pb, "B committed");
+
+    /* commit while the chosen kit is still loading: it arrives */
+    api->set_param(m, "kitbrowse", "open");
+    api->set_param(m, "kitfile", C);
+    api->set_param(m, "kitfile", C);
+    api->set_param(m, "kitbrowse", "commit");
+    settle(m);
+    getstr(m, "preset_name", buf, sizeof buf);
+    CHECK(!strcmp(buf, "Kit C"), "C committed while loading: '%s'", buf);
+
+    /* a factory kit picked while a file loads wins */
+    api->set_param(m, "kitfile", A);
+    api->set_param(m, "preset", "4");
+    getp(m, "state", s1, sizeof s1);
+    { int i; armed = 0; for (i = 0; i < 50; i++) { struct timespec ms = {0, 1000000}; nanosleep(&ms, NULL); } armed = 1; }
+    energy(m, 5);
+    same_state(m, s1, "a factory kit over a load");
+
+    /* FM1's factory kit 1 was packed from this file: the same 8 drums (the kit's FX are its own, so only the
+     * voices' 21 sound values are compared, through the state) */
+    if (rostoma) {
+        static char sf[8192];
+        int v;
+        api->set_param(m, "preset", "0");
+        getp(m, "state", sf, sizeof sf);
+        api->set_param(m, "kitfile", rostoma); settle(m);
+        getp(m, "state", s1, sizeof s1);
+        for (v = 0; v < 8; v++) {
+            int o = 6 + v * (21 * 4 + 8 * 2);
+            CHECK(!strncmp(sf + o, s1 + o, 21 * 4), "drum %d: not FM1's factory kit 1", v + 1);
+        }
+        getstr(m, "preset_name", buf, sizeof buf);
+        armed = 0;
+        printf("load kit: %s = factory kit 1 (%s), 8 drums %s\n", rostoma, buf, fails ? "?" : "identical");
+        armed = 1;
+    }
+
+    armed = 0;
+    api->destroy_instance(m);                    /* joins the loader */
+    remove(A); remove(B); remove(C); remove(bad); rmdir(kdir);
+    armed = 1;
+}
 
 int main(int argc, char **argv)
 {
@@ -306,6 +504,8 @@ int main(int argc, char **argv)
             armed = 1;
         }
     }
+
+    load_kit_tests(argc > 3 ? argv[3] : NULL);
 
     CHECK(allocs == 0, "%d allocations on the audio thread", allocs);
     armed = 0;
