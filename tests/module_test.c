@@ -128,6 +128,35 @@ int main(int argc, char **argv)
         CHECK(acc1 != nrm, "an accent differs from a full normal hit");
     }
 
+    {   /* the MIDI In page: what arrived, before the module ignores it (armed: no allocation on the audio thread) */
+        void *c;
+        uint8_t on[3] = {0x92, 70, 99}, off[3] = {0x82, 70, 0}, at[3] = {0xA2, 70, 40}, cp[2] = {0xD2, 33},
+                bend[3] = {0xE2, 0x11, 0x50}, clk[1] = {0xF8}, cc[3] = {0xB2, 74, 12};
+        armed = 0;
+        c = api->create_instance(".", "{}");
+        armed = 1;
+        CHECK(geti(c, "inch") == 0 && geti(c, "msgtype") == 0, "nothing received yet");
+        api->on_midi(c, bend, 3, 0);
+        api->on_midi(c, on, 3, 0);
+        api->on_midi(c, at, 3, 0); api->on_midi(c, off, 3, 0); api->on_midi(c, clk, 1, 0);
+        CHECK(geti(c, "inch") == 3 && geti(c, "innote") == 70 && geti(c, "invel") == 99 && geti(c, "incount") == 1,
+              "last note-on: ch %d note %d vel %d count %d", geti(c, "inch"), geti(c, "innote"), geti(c, "invel"),
+              geti(c, "incount"));
+        CHECK(geti(c, "msgtype") == 4 && geti(c, "msgch") == 3 && geti(c, "msgd1") == 0x11 && geti(c, "msgd2") == 0x50,
+              "the bend stays the last message through aftertouch, note-off and clock (type %d)", geti(c, "msgtype"));
+        CHECK(geti(c, "t4_innote") == 70, "a readout read through the rack template");
+        CHECK(energy(c, 20) == 0, "note 70 on channel 3 is not a Tonic pad: silent");
+        api->on_midi(c, cp, 2, 0);
+        CHECK(geti(c, "msgtype") == 3 && geti(c, "msgd1") == 33, "a two-byte message (channel pressure)");
+        api->on_midi(c, cc, 3, 0);
+        CHECK(geti(c, "msgtype") == 1 && geti(c, "msgd1") == 74 && geti(c, "msgd2") == 12, "a CC");
+        api->set_param(c, "innote", "5");
+        CHECK(geti(c, "innote") == 70, "a readout cannot be written");
+        armed = 0;
+        api->destroy_instance(c);
+        armed = 1;
+    }
+
     /* ---- kits ---- */
     api->set_param(a, "preset", "3");
     CHECK(geti(a, "preset") == 3, "kit by index");

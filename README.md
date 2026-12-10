@@ -33,6 +33,14 @@ Hitting a pad brings its voice's pages up.
   digital or tape, wear, ping-pong), **Drive** (distortion character, drive, glue
   compressor, FX volume), **Comp** (threshold, ratio, attack, release, makeup, mix, pump,
   limiter), **Filter** (master filter, DJ filter and its type, master low cut).
+* **MIDI In** (read-only): what reached the module, before it decides what to ignore. Top
+  row: the last note-on (channel, note number, velocity) and how many have arrived. Bottom
+  row: the last other message (CC, program change, channel pressure, pitch bend or system;
+  its channel and two data bytes). Note-offs, aftertouch and clock are left out of the
+  bottom row, since pads send pressure constantly.
+
+Every knob, per drum and kit-wide, can be automated, p-locked on a step, driven by an LFO
+and locked into a Scene for Schwung's morph.
 
 **Resolution**: the continuous sound knobs (pitch, decays, mod, noise filter, EQ, level,
 velocity amounts) run 0–1000 instead of the FM-1's 0–127, set straight into the engine's
@@ -47,6 +55,17 @@ tempos). A dotted half now fits down to 22.5 BPM, ping-pong down to 45 BPM.
 +6 dB into the limiter, as the FM-1's OUTPUT LOUD.
 
 ## Building
+
+`src/module.json` carries the module's `ui_hierarchy` and `chain_params`, copied from what
+the module serves. The Move UI asks the module itself, but Schwung's chain host reads a
+synth's parameter types, and the rack's key template (`t{index}_{key}`), from `module.json`.
+Without them a per-drum key such as `t2_pitch` is unknown to scenes, automation lanes,
+p-locks and LFOs. After changing a page or a parameter:
+
+```bash
+./tests/run.sh   # fails if module.json is stale
+python3 scripts/gen_module_json.py build/test/contract.json
+```
 
 ```bash
 ./scripts/build.sh           # Docker (Ubuntu 22.04 cross toolchain) or a local aarch64-linux-gnu-gcc
@@ -68,13 +87,17 @@ FM1_DIR=../fm1-tonic SCHWUNG_DIR=../schwung ./tests/run.sh
 ```
 
 * `module_test`: no allocation on the audio thread after `create_instance`, exact state
-  round trip, MIDI mapping, kits, pad-press focus, the 0–1000 pitch knob stepping
+  round trip, MIDI mapping, the MIDI In readouts, kits, pad-press focus, the 0–1000 pitch knob stepping
   through distinct values, a dotted-half delay echo at 40 BPM, CPU per block; also run on the
   aarch64 build under qemu when available.
 * `ref_equivalence`: the module against upstream `engine.c`, all 8 kits, ~190 hits each
   and 30 knob moves across every section, including fine 0–1000 ones. Accented hits match to 1 LSB. Hits at a velocity
   match to a few LSB, because FM1 quantises a hit's velocity to 12 bits before the Pump
   reads it.
+* `chain_keys.c`: compiled against Schwung's own `chain_params.c`, it reads
+  `src/module.json` the way the chain host does and resolves every parameter, bare and as
+  each of the 8 drums (`t1_`…`t8_`), checking type and range. Also checked: `module.json`
+  matches what the module serves.
 * `check_contract.mjs`: Schwung's own contract validator, page planner and voice
   resolver over the module's `ui_hierarchy` / `chain_params`, and its knob engine's step
   on the fine knobs (5 a detent, 1 with Shift).

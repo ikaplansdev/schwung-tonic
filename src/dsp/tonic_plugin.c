@@ -66,6 +66,12 @@ static const char *const GKEY[NGK] = {
     "thresh", "ratio", "attack", "release", "makeup", "cmix", "pump", "pumpby",
     "fmode", "cutoff", "reso", "limit", "comp1", "djf", "ftype", "mlocut"};
 
+/* the MIDI In page's readouts (read-only) */
+enum { MK_INCH, MK_INNOTE, MK_INVEL, MK_INCOUNT, MK_TYPE, MK_CH, MK_D1, MK_D2, NMK };
+static const char *const MKEY[NMK] = {"inch", "innote", "invel", "incount", "msgtype", "msgch", "msgd1", "msgd2"};
+/* (readouts: drawn as big numbers, and "Last Note Number" rather than "...Note", which the grid would draw as a
+ * note name, C1 = 36, when what is wanted is the number) */
+
 /* ------------------------------------------------------------ instance --- */
 typedef struct { float cur, tgt; } glide_t;
 enum { GL_L, GL_R, GL_REV, GL_DLY, GL_N };
@@ -85,6 +91,9 @@ typedef struct {
     uint32_t blk;                      /* blocks rendered: the clock of the pad-press window */
     uint32_t press_at, note_at;        /* blk + 1 when the last vouch / the last note arrived (0 = none pending) */
     int note_v;
+    /* the MIDI In page: the last note-on, and the last message that is neither a note nor aftertouch */
+    int in_ch, in_note, in_vel, in_count;   /* in_ch 1..16, 0 = nothing yet */
+    int msg_type, msg_ch, msg_d1, msg_d2;   /* msg_type: M_* */
     float l[TN_MAX_BLOCK], r[TN_MAX_BLOCK], rv[TN_MAX_BLOCK], dl[TN_MAX_BLOCK], ch[TN_MAX_BLOCK];
     float ol[TN_MAX_BLOCK], or_[TN_MAX_BLOCK];
 } inst_t;
@@ -359,11 +368,41 @@ static void drum(inst_t *s, int v, float vel)
     tonic_trigger_note(&s->tn, v, tv, 0);
 }
 
+/* ---- the MIDI In page: what reached the module, before anything here decides to ignore it. Note-offs and
+ * aftertouch are left out of the second row (pads send pressure all the time), and so are clock and the other
+ * one-byte real-time messages. */
+enum { M_NONE, M_CC, M_PROG, M_CHPRES, M_BEND, M_SYS };
+static void monitor(inst_t *s, const uint8_t *msg, int len)
+{
+    int st = msg[0] & 0xF0, d1 = len > 1 ? msg[1] & 0x7F : 0, d2 = len > 2 ? msg[2] & 0x7F : 0, type;
+    if (msg[0] >= 0xF8 || st == 0x80 || st == 0xA0)
+        return;
+    if (st == 0x90) {
+        if (len < 3 || d2 == 0)
+            return;                    /* a note-off */
+        s->in_ch = (msg[0] & 0x0F) + 1;
+        s->in_note = d1;
+        s->in_vel = d2;
+        s->in_count = (s->in_count + 1) % 1000;
+        return;
+    }
+    type = st == 0xB0 ? M_CC : st == 0xC0 ? M_PROG : st == 0xD0 ? M_CHPRES : st == 0xE0 ? M_BEND : M_SYS;
+    if (type == M_SYS)
+        d1 = msg[0], d2 = len > 1 ? msg[1] & 0x7F : 0;    /* the status byte, then the first data byte */
+    s->msg_type = type;
+    s->msg_ch = type == M_SYS ? 0 : (msg[0] & 0x0F) + 1;
+    s->msg_d1 = type == M_SYS ? d1 & 0x7F : d1;
+    s->msg_d2 = d2;
+}
+
 static void on_midi(void *p, const uint8_t *msg, int len, int source)
 {
     inst_t *s = p;
     int st, n, v;
     (void)source;
+    if (len < 1)
+        return;
+    monitor(s, msg, len);
     if (len < 3)
         return;
     st = msg[0] & 0xF0;
@@ -537,7 +576,8 @@ static int emit_hierarchy(char *b, int n)
         "\"params\":[{\"level\":\"osc\",\"label\":\"Osc\"},{\"level\":\"noise\",\"label\":\"Noise\"},"
         "{\"level\":\"tone\",\"label\":\"Tone\"},{\"level\":\"sends\",\"label\":\"Sends\"},"
         "{\"level\":\"kit\",\"label\":\"Kit\"},{\"level\":\"reverb\",\"label\":\"Reverb\"},{\"level\":\"delay\",\"label\":\"Delay\"},"
-        "{\"level\":\"drive\",\"label\":\"Drive\"},{\"level\":\"comp\",\"label\":\"Comp\"},{\"level\":\"filter\",\"label\":\"Filter\"}],"
+        "{\"level\":\"drive\",\"label\":\"Drive\"},{\"level\":\"comp\",\"label\":\"Comp\"},{\"level\":\"filter\",\"label\":\"Filter\"},"
+        "{\"level\":\"midi\",\"label\":\"MIDI In\"}],"
         "\"knobs\":[\"wave\",\"pitch\",\"odcy\",\"mamt\",\"mix\",\"dist\",\"level\",\"pan\"]},"
         "\"osc\":{\"name\":\"Osc\",\"knobs\":[\"wave\",\"pitch\",\"oatk\",\"odcy\",\"mmode\",\"mrate\",\"mamt\",\"velmod\"]},"
         "\"noise\":{\"name\":\"Noise\",\"knobs\":[\"nfmode\",\"nffreq\",\"nfq\",\"mix\",\"nemode\",\"neatk\",\"nedcy\",\"velns\"]},"
@@ -548,7 +588,8 @@ static int emit_hierarchy(char *b, int n)
         "\"delay\":{\"name\":\"Delay\",\"knobs\":[\"dltime\",\"dlfdbk\",\"dltone\",\"dllevel\",\"dlhpf\",\"dltype\",\"dlwear\",\"dlping\"]},"
         "\"drive\":{\"name\":\"Drive\",\"knobs\":[\"fxdist\",\"drive\",\"glue\",\"vol\"]},"
         "\"comp\":{\"name\":\"Comp\",\"knobs\":[\"thresh\",\"ratio\",\"attack\",\"release\",\"makeup\",\"cmix\",\"pump\",\"limit\"]},"
-        "\"filter\":{\"name\":\"Filter\",\"knobs\":[\"fmode\",\"cutoff\",\"reso\",\"mlocut\",\"djf\",\"ftype\"]}"
+        "\"filter\":{\"name\":\"Filter\",\"knobs\":[\"fmode\",\"cutoff\",\"reso\",\"mlocut\",\"djf\",\"ftype\"]},"
+        "\"midi\":{\"name\":\"MIDI In\",\"knobs\":[\"inch\",\"innote\",\"invel\",\"incount\",\"msgtype\",\"msgch\",\"msgd1\",\"msgd2\"]}"
         "}}");
 }
 
@@ -668,9 +709,36 @@ static int emit_chain_params(char *b, int n)
             continue;                      /* the 808 is gone; the one-knob COMP has no knob on the FM-1 either */
         o += emit_one(b + o, n - o, 0, GKEY[i], &GMETA[i], gmax(i), def);
     }
+    for (i = 0; i < NMK && o < n; i++) {
+        static const char *const nm[NMK][2] = {{"Last Note Ch", "Ch"}, {"Last Note Number", "Note"}, {"Last Velocity", "Vel"},
+                                               {"Notes Received", "Notes"}, {"Last Message", "Msg"}, {"Message Ch", "Ch"},
+                                               {"Message Data 1", "D1"}, {"Message Data 2", "D2"}};
+        static const int mx[NMK] = {16, 127, 127, 999, 0, 16, 127, 127};
+        o += snprintf(b + o, n - o, ",{\"key\":\"%s\",\"name\":\"%s\",\"short_name\":\"%s\",", MKEY[i], nm[i][0], nm[i][1]);
+        if (i == MK_TYPE)
+            o += snprintf(b + o, n - o, "\"type\":\"enum\",\"options\":[\"-\",\"CC\",\"Prog\",\"ChPres\",\"Bend\",\"Sys\"]");
+        else
+            o += snprintf(b + o, n - o, "\"type\":\"int\",\"min\":0,\"max\":%d,\"step\":1", mx[i]);
+        if (o < n)
+            o += snprintf(b + o, n - o, ",\"default\":0,\"access\":\"read\",\"display\":\"big\"}");
+    }
     if (o < n)
         o += snprintf(b + o, n - o, "]");
     return o < n ? o : -1;
+}
+
+/* a MIDI In readout, by key (with or without the rack's "tN_" prefix); -1 if the key is not one */
+static int monitor_get(const inst_t *s, const char *key)
+{
+    int i;
+    if (key[0] == 't' && key[1] >= '1' && key[1] <= '8' && key[2] == '_')
+        key += 3;
+    for (i = 0; i < NMK; i++)
+        if (!strcmp(key, MKEY[i])) {
+            const int val[NMK] = {s->in_ch, s->in_note, s->in_vel, s->in_count, s->msg_type, s->msg_ch, s->msg_d1, s->msg_d2};
+            return val[i];
+        }
+    return -1;
 }
 
 static int get_param(void *p, const char *key, char *buf, int n)
@@ -689,6 +757,8 @@ static int get_param(void *p, const char *key, char *buf, int n)
     }
     if (!strcmp(key, "focused_voice")) return snprintf(buf, n, "%d", s->focused + 1);
     if (!strcmp(key, "pad_press")) return snprintf(buf, n, "0");
+    if ((k = monitor_get(s, key)) >= 0)
+        return snprintf(buf, n, "%d", k);
     if (parse_key(s, key, &v, &k, &kit))
         return snprintf(buf, n, "%d", kit ? gget(s, k) : is_fine(k) ? to_fine(s->tn.p[v][k]) : s->vp[v][k]);
     return -1;

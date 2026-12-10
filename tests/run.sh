@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # The module's checks. Optional parts run when their inputs are there:
 #   FM1_DIR=<fm1-tonic checkout>     the reference test against upstream's engine.c
-#   SCHWUNG_DIR=<schwung checkout>   Schwung's own contract validator / page planner (needs node)
+#   SCHWUNG_DIR=<schwung checkout>   Schwung's own chain key lookup (C), contract validator / page planner (node)
 #   qemu-aarch64 + aarch64 gcc       module_test on the Move build, under emulation
 set -e
 cd "$(dirname "$0")/.."
@@ -19,6 +19,9 @@ echo "== module_test (host)"
 ${CC:-cc} $CFLAGS -rdynamic tests/module_test.c -o build/test/module_test -ldl
 ./build/test/module_test build/host/dsp.so build/test/contract.json
 
+echo "== module.json carries what the module serves"
+python3 scripts/gen_module_json.py build/test/contract.json --check
+
 if [ -f "$FM1_DIR/firmware/src/app/engine.c" ]; then
     echo "== ref_equivalence vs $FM1_DIR ($(git -C "$FM1_DIR" rev-parse --short HEAD 2>/dev/null))"
     F="$FM1_DIR/firmware/src"
@@ -29,6 +32,21 @@ if [ -f "$FM1_DIR/firmware/src/app/engine.c" ]; then
     ./build/test/ref_equivalence build/host/dsp.so vendor/fm1-tonic/presets/*.tnp
 else
     echo "== ref_equivalence: skipped (FM1_DIR=$FM1_DIR has no firmware/src/app/engine.c)"
+fi
+
+CHAIN="$SCHWUNG_DIR/src/modules/chain/dsp"
+if [ -f "$CHAIN/chain_params.c" ]; then
+    echo "== chain key lookup: Schwung's chain_params.c over src/module.json"
+    mkdir -p build/test/shim && printf '#include <stdlib.h>\n' > build/test/shim/malloc.h   # chain_internal.h wants glibc's
+    python3 -c 'import json, sys
+for p in json.load(open(sys.argv[1]))["chainParams"]:
+    print(p["key"], p["type"], p.get("min", 0), p.get("max", 0), len(p.get("options", [])))' build/test/contract.json \
+        > build/test/chain_keys.txt
+    ${CC:-cc} -std=gnu11 -w -Ibuild/test/shim -I"$SCHWUNG_DIR/src" -I"$SCHWUNG_DIR/src/host" -I"$CHAIN" \
+        tests/chain_keys.c "$CHAIN/chain_params.c" "$CHAIN/chain_json.c" -lm -o build/test/chain_keys
+    ./build/test/chain_keys src build/test/chain_keys.txt
+else
+    echo "== chain key lookup: skipped (SCHWUNG_DIR=$SCHWUNG_DIR has no chain_params.c)"
 fi
 
 if [ -d "$SCHWUNG_DIR/src/shared/param_pages" ] && command -v node >/dev/null 2>&1; then
