@@ -841,7 +841,13 @@ static void set_param(void *p, const char *key, const char *val)
 /* ---------------------------------------------------------------- UI --- */
 /* The rack is root: 8 voices on notes 36..43, the per-drum pages after it, then the kit-wide pages. Each
  * graphic's knobs sit together in one row of four, and no graphic is split across pages. Load Kit has a page of
- * its own, first after the drum's: its file is kit-wide, so its key is not templated per drum. */
+ * its own, first after the drum's: its file is kit-wide, so its key is not templated per drum.
+ * One layout everywhere, so a knob is in the same slot on every page that has it:
+ *   an envelope (attack/decay, or attack/release) is the right half of a row, always drawn as its curve;
+ *   a filter (mode, cutoff, resonance) is the left three slots of a row;
+ *   Level and Pan are slots 7-8; the Rev, Delay and Chorus sends 1-3;
+ *   on the FX pages HPF is 2, Tone 3 and Level 4; a Low Cut is 4.
+ * Main repeats Osc's top row and Tone's bottom row (Mix as on Noise). */
 static int emit_monitor(char *b, int n, int first);
 static int emit_hierarchy(char *b, int n)
 {
@@ -857,15 +863,15 @@ static int emit_hierarchy(char *b, int n)
         "{\"level\":\"kit\",\"label\":\"Kit\"},{\"level\":\"reverb\",\"label\":\"Reverb\"},{\"level\":\"delay\",\"label\":\"Delay\"},"
         "{\"level\":\"drive\",\"label\":\"Drive\"},{\"level\":\"comp\",\"label\":\"Comp\"},{\"level\":\"filter\",\"label\":\"Filter\"},"
         "{\"level\":\"midi\",\"label\":\"MIDI In\"}],"
-        "\"knobs\":[\"wave\",\"pitch\",\"odcy\",\"mamt\",\"mix\",\"dist\",\"level\",\"pan\"]},"
+        "\"knobs\":[\"wave\",\"pitch\",\"oatk\",\"odcy\",\"mix\",\"dist\",\"level\",\"pan\"]},"
         "\"load\":{\"name\":\"Load Kit\",\"knobs\":[\"kitfile\"]},"
         "\"osc\":{\"name\":\"Osc\",\"knobs\":[\"wave\",\"pitch\",\"oatk\",\"odcy\",\"mmode\",\"mrate\",\"mamt\",\"velmod\"]},"
-        "\"noise\":{\"name\":\"Noise\",\"knobs\":[\"nfmode\",\"nffreq\",\"nfq\",\"mix\",\"nemode\",\"neatk\",\"nedcy\",\"velns\"]},"
-        "\"tone\":{\"name\":\"Tone\",\"knobs\":[\"level\",\"pan\",\"dist\",\"velosc\",\"eqfreq\",\"eqgain\",\"locut\",\"hicut\"]},"
+        "\"noise\":{\"name\":\"Noise\",\"knobs\":[\"nfmode\",\"nffreq\",\"nfq\",\"velns\",\"mix\",\"nemode\",\"neatk\",\"nedcy\"]},"
+        "\"tone\":{\"name\":\"Tone\",\"knobs\":[\"eqfreq\",\"eqgain\",\"hicut\",\"locut\",\"velosc\",\"dist\",\"level\",\"pan\"]},"
         "\"sends\":{\"name\":\"Sends\",\"knobs\":[\"rev\",\"dly\",\"cho\",\"choke\",\"duck\"]},"
-        "\"kit\":{\"name\":\"Kit\",\"knobs\":[\"klevel\",\"kpan\",\"krev\",\"kdly\",\"kcho\",\"scsrc\",\"scamt\",\"output\"]},"
-        "\"reverb\":{\"name\":\"Reverb\",\"knobs\":[\"rvdecay\",\"rvtone\",\"rvhpf\",\"rvlevel\"]},"
-        "\"delay\":{\"name\":\"Delay\",\"knobs\":[\"dltime\",\"dlfdbk\",\"dltone\",\"dllevel\",\"dlhpf\",\"dltype\",\"dlwear\",\"dlping\"]},"
+        "\"kit\":{\"name\":\"Kit\",\"knobs\":[\"krev\",\"kdly\",\"kcho\",\"output\",\"scsrc\",\"scamt\",\"klevel\",\"kpan\"]},"
+        "\"reverb\":{\"name\":\"Reverb\",\"knobs\":[\"rvdecay\",\"rvhpf\",\"rvtone\",\"rvlevel\"]},"
+        "\"delay\":{\"name\":\"Delay\",\"knobs\":[\"dltime\",\"dlhpf\",\"dltone\",\"dllevel\",\"dlfdbk\",\"dltype\",\"dlwear\",\"dlping\"]},"
         "\"drive\":{\"name\":\"Drive\",\"knobs\":[\"fxdist\",\"drive\",\"glue\",\"vol\"]},"
         "\"comp\":{\"name\":\"Comp\",\"knobs\":[\"thresh\",\"ratio\",\"attack\",\"release\",\"makeup\",\"cmix\",\"pump\",\"limit\"]},"
         "\"filter\":{\"name\":\"Filter\",\"knobs\":[\"fmode\",\"cutoff\",\"reso\",\"mlocut\",\"djf\",\"ftype\"]},"
@@ -918,8 +924,8 @@ static const char *const O_WAVE[] = {"Sine", "Tri", "Saw"}, *const O_MOD[] = {"D
 static const meta_t VMETA[NVK] = {
     {"Wave", "Wave", "{\"kind\":\"waveform\"}", E(O_WAVE)},
     {"Pitch", "Pitch", 0, 0, 0},
-    {"Osc Attack", "Atk", 0, 0, 0},
-    {"Osc Decay", "Decay", 0, 0, 0},
+    {"Osc Attack", "Atk", "{\"group\":\"oenv\",\"role\":\"attack\"}", 0, 0},
+    {"Osc Decay", "Decay", "{\"group\":\"oenv\",\"role\":\"decay\"}", 0, 0},
     {"Mod Mode", "Mod", 0, E(O_MOD)},
     {"Mod Rate", "Rate", 0, 0, 0},
     {"Mod Amount", "Bend", 0, 0, 0},
@@ -974,8 +980,8 @@ static const meta_t GMETA[NGK] = {
     /* MST_* */
     {"Threshold", "Thrsh", 0, 0, 0},
     {"Ratio", "Ratio", 0, E(O_RATIO)},
-    {"Attack", "Atk", 0, 0, 0},
-    {"Release", "Rel", 0, 0, 0},
+    {"Attack", "Atk", "{\"group\":\"cenv\",\"role\":\"attack\"}", 0, 0},
+    {"Release", "Rel", "{\"group\":\"cenv\",\"role\":\"release\"}", 0, 0},
     {"Makeup", "Makeup", 0, 0, 0},
     {"Comp Mix", "Mix", 0, 0, 0},
     {"Pump", "Pump", 0, 0, 0},
