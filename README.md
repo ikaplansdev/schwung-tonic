@@ -18,7 +18,9 @@ Put it on a **drum track**.
 | 9–16  | 44–51 | the same 8 voices, **accented** (the FM-1's accent: velocity 127) |
 
 The BD keys the master **Pump** (kick-ducking compressor), as on the FM-1.
-Hitting a pad brings its voice's pages up.
+Hitting a pad brings its voice's pages up. Sequenced notes never move it: if a pattern plays a different
+drum within ~46 ms of your press, the page stays where it is rather than guess, so a knob never lands on
+the wrong drum. Press again to select.
 
 ## Pages
 

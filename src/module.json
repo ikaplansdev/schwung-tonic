@@ -94,8 +94,8 @@
           "knobs": [
             "wave",
             "pitch",
+            "oatk",
             "odcy",
-            "mamt",
             "mix",
             "dist",
             "level",
@@ -127,24 +127,24 @@
             "nfmode",
             "nffreq",
             "nfq",
+            "velns",
             "mix",
             "nemode",
             "neatk",
-            "nedcy",
-            "velns"
+            "nedcy"
           ]
         },
         "tone": {
           "name": "Tone",
           "knobs": [
-            "level",
-            "pan",
-            "dist",
-            "velosc",
             "eqfreq",
             "eqgain",
+            "hicut",
             "locut",
-            "hicut"
+            "velosc",
+            "dist",
+            "level",
+            "pan"
           ]
         },
         "sends": {
@@ -160,22 +160,22 @@
         "kit": {
           "name": "Kit",
           "knobs": [
-            "klevel",
-            "kpan",
             "krev",
             "kdly",
             "kcho",
+            "output",
             "scsrc",
             "scamt",
-            "output"
+            "klevel",
+            "kpan"
           ]
         },
         "reverb": {
           "name": "Reverb",
           "knobs": [
             "rvdecay",
-            "rvtone",
             "rvhpf",
+            "rvtone",
             "rvlevel"
           ]
         },
@@ -183,10 +183,10 @@
           "name": "Delay",
           "knobs": [
             "dltime",
-            "dlfdbk",
+            "dlhpf",
             "dltone",
             "dllevel",
-            "dlhpf",
+            "dlfdbk",
             "dltype",
             "dlwear",
             "dlping"
@@ -346,8 +346,8 @@
     "chain_params": [
       {"key":"wave","name":"Wave","short_name":"Wave","type":"enum","options":["Sine","Tri","Saw"],"default":0,"viz":{"kind":"waveform"}},
       {"key":"pitch","name":"Pitch","short_name":"Pitch","type":"int","min":0,"max":1000,"step":1,"default":473,"viz":false},
-      {"key":"oatk","name":"Osc Attack","short_name":"Atk","type":"int","min":0,"max":1000,"step":1,"default":0,"viz":false},
-      {"key":"odcy","name":"Osc Decay","short_name":"Decay","type":"int","min":0,"max":1000,"step":1,"default":610,"viz":false},
+      {"key":"oatk","name":"Osc Attack","short_name":"Atk","type":"int","min":0,"max":1000,"step":1,"default":0,"viz":{"group":"oenv","role":"attack"}},
+      {"key":"odcy","name":"Osc Decay","short_name":"Decay","type":"int","min":0,"max":1000,"step":1,"default":610,"viz":{"group":"oenv","role":"decay"}},
       {"key":"mmode","name":"Mod Mode","short_name":"Mod","type":"enum","options":["Decay","Sine","Rand"],"default":0,"viz":false},
       {"key":"mrate","name":"Mod Rate","short_name":"Rate","type":"int","min":0,"max":1000,"step":1,"default":500,"viz":false},
       {"key":"mamt","name":"Mod Amount","short_name":"Bend","type":"float","min":-96,"max":96,"step":0.192,"unit":"st","display_format":"%.1f","default":0.0,"viz":false},
@@ -399,8 +399,8 @@
       {"key":"dlping","name":"Ping-Pong","short_name":"Ping","type":"enum","options":["Off","On"],"default":0,"viz":false},
       {"key":"thresh","name":"Threshold","short_name":"Thrsh","type":"float","min":-48,"max":0,"step":0.377953,"unit":"dB","display_format":"%.1f","default":-12.0945,"viz":false},
       {"key":"ratio","name":"Ratio","short_name":"Ratio","type":"enum","options":["1:1","1.5:1","2:1","3:1","4:1","6:1","8:1","12:1","20:1","Inf"],"default":0,"viz":false},
-      {"key":"attack","name":"Attack","short_name":"Atk","type":"int","min":0,"max":127,"step":1,"default":60,"viz":false},
-      {"key":"release","name":"Release","short_name":"Rel","type":"int","min":0,"max":127,"step":1,"default":60,"viz":false},
+      {"key":"attack","name":"Attack","short_name":"Atk","type":"int","min":0,"max":127,"step":1,"default":60,"viz":{"group":"cenv","role":"attack"}},
+      {"key":"release","name":"Release","short_name":"Rel","type":"int","min":0,"max":127,"step":1,"default":60,"viz":{"group":"cenv","role":"release"}},
       {"key":"makeup","name":"Makeup","short_name":"Makeup","type":"float","min":0,"max":24,"step":0.188976,"unit":"dB","display_format":"%.1f","default":0.0,"viz":false},
       {"key":"cmix","name":"Comp Mix","short_name":"Mix","type":"int","min":0,"max":100,"step":1,"unit":"%","default":100,"viz":false},
       {"key":"pump","name":"Pump","short_name":"Pump","type":"float","min":0,"max":24,"step":0.188976,"unit":"dB","display_format":"%.1f","default":0.0,"viz":false},

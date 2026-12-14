@@ -59,6 +59,7 @@ __asm__(".symver sem_wait,sem_wait@GLIBC_2.17");
 #define NOTE_ACCENT 44                 /* pads 9-16: the same voices, accented */
 #define ACCENT_Q7 88                   /* sequencer.c: a normal step is 88/127 of an accent */
 #define PRESS_WINDOW 16                /* blocks (~46 ms) a pad-press vouch and its note may be apart */
+#define NHIST 64                       /* note-ons remembered for pairing (a power of two) */
 #define STATE_TAG "TN2:"
 #define KF_PATH 256                    /* a kit file's path, NUL included */
 #define KIT_DIR "/data/UserData/UserLibrary/Tonic Kits"
@@ -111,8 +112,9 @@ typedef struct {
     int kit;
     int focused, hits;                 /* child_index_param, and a hit count (the focus change token) */
     uint32_t blk;                      /* blocks rendered: the clock of the pad-press window */
-    uint32_t press_at, note_at;        /* blk + 1 when the last vouch / the last note arrived (0 = none pending) */
-    int note_v;
+    uint32_t press_from, press_to;     /* blk + 1 of the first / the last vouch still to resolve (0 = none) */
+    struct { uint32_t at; int8_t v; } hist[NHIST];   /* recent note-ons: blk + 1, voice (-1 = not a drum) */
+    uint32_t nhist;                    /* note-ons ever recorded; hist[nhist % NHIST] is the next slot */
     /* the MIDI In page: the last note-on, and the last message that is neither a note nor aftertouch */
     int in_ch, in_note, in_vel, in_count;   /* in_ch 1..16, 0 = nothing yet */
     int msg_type, msg_ch, msg_d1, msg_d2;   /* msg_type: M_* */
@@ -621,15 +623,40 @@ static void on_midi(void *p, const uint8_t *msg, int len, int source)
         v = n - NOTE_ACCENT;
         drum(s, v, 1.0f);
     } else
-        return;
-    /* a finger on a pad moves the focus (child_press_param): pair this note with a vouch either side */
-    if (s->press_at && s->blk + 1 - s->press_at <= PRESS_WINDOW) {
-        s->press_at = 0;
-        focus(s, v);
-    } else {
-        s->note_at = s->blk + 1;
-        s->note_v = v;
+        v = -1;                        /* a pad with no drum on it: it still answers a vouch (see resolve_press) */
+    s->hist[s->nhist % NHIST].at = s->blk + 1;
+    s->hist[s->nhist % NHIST].v = (int8_t)v;
+    s->nhist++;
+}
+
+/* A finger on a pad moves the focus (child_press_param). The vouch says a finger hit SOME pad, never which, and
+ * reaches us a few ms before or after that pad's note. While a pattern plays, sequenced notes land inside the
+ * same window, and they are the same bytes as the finger's (Schwung docs/MODULES.md, "Live presses"). Taking the
+ * first note in the window is what made the focus jump to a sequenced drum mid-tweak. So a vouch is resolved
+ * once its window has closed, against every note-on inside it, and moves the focus only when they all name one
+ * drum. Two different drums (the finger's and the sequencer's, or two fingers) is a guess: the focus stays. A
+ * sequenced hit on the drum you pressed agrees with it, and moves you there as asked. */
+static void resolve_press(inst_t *s)
+{
+    uint32_t lo = s->press_from > PRESS_WINDOW ? s->press_from - PRESS_WINDOW : 1, hi = s->press_to + PRESS_WINDOW;
+    uint32_t i, n = s->nhist < NHIST ? s->nhist : NHIST;
+    int v = -2;                        /* -2 = no note yet */
+    s->press_from = s->press_to = 0;
+    for (i = 1; i <= n; i++) {
+        uint32_t at = s->hist[(s->nhist - i) % NHIST].at;
+        int hv = s->hist[(s->nhist - i) % NHIST].v;
+        if (at > hi)
+            continue;
+        if (at < lo)
+            break;                     /* newest first: the rest are older still */
+        if (i == NHIST)
+            return;                    /* the window holds more notes than we kept: too busy to tell */
+        if (v != -2 && hv != v)
+            return;                    /* two different pads: ambiguous */
+        v = hv;
     }
+    if (v >= 0)
+        focus(s, v);
 }
 
 /* --------------------------------------------------------------- params --- */
@@ -870,12 +897,10 @@ static void set_param(void *p, const char *key, const char *val)
             s->focused = v;
         return;
     }
-    if (!strcmp(key, "pad_press")) {        /* a finger hit a pad: the note is this block's or the next */
-        if (s->note_at && s->blk + 1 - s->note_at <= PRESS_WINDOW) {
-            s->note_at = 0;
-            focus(s, s->note_v);
-        } else
-            s->press_at = s->blk + 1;
+    if (!strcmp(key, "pad_press")) {        /* a finger hit a pad: resolve_press, once the window closes */
+        s->press_to = s->blk + 1;
+        if (!s->press_from)
+            s->press_from = s->press_to;
         return;
     }
     if (parse_key(s, key, &v, &k, &kit)) {   /* enums arrive as their option index, a unit knob in its unit */
@@ -891,7 +916,13 @@ static void set_param(void *p, const char *key, const char *val)
 /* ---------------------------------------------------------------- UI --- */
 /* The rack is root: 8 voices on notes 36..43, the per-drum pages after it, then the kit-wide pages. Each
  * graphic's knobs sit together in one row of four, and no graphic is split across pages. Load Kit has a page of
- * its own, first after the drum's: its file is kit-wide, so its key is not templated per drum. */
+ * its own, first after the drum's: its file is kit-wide, so its key is not templated per drum.
+ * One layout everywhere, so a knob is in the same slot on every page that has it:
+ *   an envelope (attack/decay, or attack/release) is the right half of a row, always drawn as its curve;
+ *   a filter (mode, cutoff, resonance) is the left three slots of a row;
+ *   Level and Pan are slots 7-8; the Rev, Delay and Chorus sends 1-3;
+ *   on the FX pages HPF is 2, Tone 3 and Level 4; a Low Cut is 4.
+ * Main repeats Osc's top row and Tone's bottom row (Mix as on Noise). */
 static int emit_monitor(char *b, int n, int first);
 static int emit_hierarchy(char *b, int n)
 {
@@ -907,15 +938,15 @@ static int emit_hierarchy(char *b, int n)
         "{\"level\":\"kit\",\"label\":\"Kit\"},{\"level\":\"reverb\",\"label\":\"Reverb\"},{\"level\":\"delay\",\"label\":\"Delay\"},"
         "{\"level\":\"drive\",\"label\":\"Drive\"},{\"level\":\"comp\",\"label\":\"Comp\"},{\"level\":\"filter\",\"label\":\"Filter\"},"
         "{\"level\":\"midi\",\"label\":\"MIDI In\"}],"
-        "\"knobs\":[\"wave\",\"pitch\",\"odcy\",\"mamt\",\"mix\",\"dist\",\"level\",\"pan\"]},"
+        "\"knobs\":[\"wave\",\"pitch\",\"oatk\",\"odcy\",\"mix\",\"dist\",\"level\",\"pan\"]},"
         "\"load\":{\"name\":\"Load Kit\",\"knobs\":[\"kitfile\"]},"
         "\"osc\":{\"name\":\"Osc\",\"knobs\":[\"wave\",\"pitch\",\"oatk\",\"odcy\",\"mmode\",\"mrate\",\"mamt\",\"velmod\"]},"
-        "\"noise\":{\"name\":\"Noise\",\"knobs\":[\"nfmode\",\"nffreq\",\"nfq\",\"mix\",\"nemode\",\"neatk\",\"nedcy\",\"velns\"]},"
-        "\"tone\":{\"name\":\"Tone\",\"knobs\":[\"level\",\"pan\",\"dist\",\"velosc\",\"eqfreq\",\"eqgain\",\"locut\",\"hicut\"]},"
+        "\"noise\":{\"name\":\"Noise\",\"knobs\":[\"nfmode\",\"nffreq\",\"nfq\",\"velns\",\"mix\",\"nemode\",\"neatk\",\"nedcy\"]},"
+        "\"tone\":{\"name\":\"Tone\",\"knobs\":[\"eqfreq\",\"eqgain\",\"hicut\",\"locut\",\"velosc\",\"dist\",\"level\",\"pan\"]},"
         "\"sends\":{\"name\":\"Sends\",\"knobs\":[\"rev\",\"dly\",\"cho\",\"choke\",\"duck\"]},"
-        "\"kit\":{\"name\":\"Kit\",\"knobs\":[\"klevel\",\"kpan\",\"krev\",\"kdly\",\"kcho\",\"scsrc\",\"scamt\",\"output\"]},"
-        "\"reverb\":{\"name\":\"Reverb\",\"knobs\":[\"rvdecay\",\"rvtone\",\"rvhpf\",\"rvlevel\"]},"
-        "\"delay\":{\"name\":\"Delay\",\"knobs\":[\"dltime\",\"dlfdbk\",\"dltone\",\"dllevel\",\"dlhpf\",\"dltype\",\"dlwear\",\"dlping\"]},"
+        "\"kit\":{\"name\":\"Kit\",\"knobs\":[\"krev\",\"kdly\",\"kcho\",\"output\",\"scsrc\",\"scamt\",\"klevel\",\"kpan\"]},"
+        "\"reverb\":{\"name\":\"Reverb\",\"knobs\":[\"rvdecay\",\"rvhpf\",\"rvtone\",\"rvlevel\"]},"
+        "\"delay\":{\"name\":\"Delay\",\"knobs\":[\"dltime\",\"dlhpf\",\"dltone\",\"dllevel\",\"dlfdbk\",\"dltype\",\"dlwear\",\"dlping\"]},"
         "\"drive\":{\"name\":\"Drive\",\"knobs\":[\"fxdist\",\"drive\",\"glue\",\"vol\"]},"
         "\"comp\":{\"name\":\"Comp\",\"knobs\":[\"thresh\",\"ratio\",\"attack\",\"release\",\"makeup\",\"cmix\",\"pump\",\"limit\"]},"
         "\"filter\":{\"name\":\"Filter\",\"knobs\":[\"fmode\",\"cutoff\",\"reso\",\"mlocut\",\"djf\",\"ftype\"]},"
@@ -968,8 +999,8 @@ static const char *const O_WAVE[] = {"Sine", "Tri", "Saw"}, *const O_MOD[] = {"D
 static const meta_t VMETA[NVK] = {
     {"Wave", "Wave", "{\"kind\":\"waveform\"}", E(O_WAVE)},
     {"Pitch", "Pitch", 0, 0, 0},
-    {"Osc Attack", "Atk", 0, 0, 0},
-    {"Osc Decay", "Decay", 0, 0, 0},
+    {"Osc Attack", "Atk", "{\"group\":\"oenv\",\"role\":\"attack\"}", 0, 0},
+    {"Osc Decay", "Decay", "{\"group\":\"oenv\",\"role\":\"decay\"}", 0, 0},
     {"Mod Mode", "Mod", 0, E(O_MOD)},
     {"Mod Rate", "Rate", 0, 0, 0},
     {"Mod Amount", "Bend", 0, 0, 0},
@@ -1024,8 +1055,8 @@ static const meta_t GMETA[NGK] = {
     /* MST_* */
     {"Threshold", "Thrsh", 0, 0, 0},
     {"Ratio", "Ratio", 0, E(O_RATIO)},
-    {"Attack", "Atk", 0, 0, 0},
-    {"Release", "Rel", 0, 0, 0},
+    {"Attack", "Atk", "{\"group\":\"cenv\",\"role\":\"attack\"}", 0, 0},
+    {"Release", "Rel", "{\"group\":\"cenv\",\"role\":\"release\"}", 0, 0},
     {"Makeup", "Makeup", 0, 0, 0},
     {"Comp Mix", "Mix", 0, 0, 0},
     {"Pump", "Pump", 0, 0, 0},
@@ -1152,8 +1183,8 @@ static void render_block(void *p, int16_t *out, int frames)
             fxbus_set_bpm(&s->fx, b);
     }
     s->blk++;
-    if (s->press_at && s->blk - s->press_at > PRESS_WINDOW) s->press_at = 0;   /* an unpaired vouch / note expires */
-    if (s->note_at && s->blk - s->note_at > PRESS_WINDOW) s->note_at = 0;
+    if (s->press_from && s->blk + 1 - s->press_to > PRESS_WINDOW)   /* no later note can fall in the window */
+        resolve_press(s);
     while (frames > 0) {
         int m = frames > TN_MAX_BLOCK ? TN_MAX_BLOCK : frames;
         float vol;
