@@ -4,7 +4,8 @@
  *   - state round trip: every knob changed, saved, restored into a fresh instance, the same bytes back and
  *     the same audio out;
  *   - MIDI: notes 36-43 and 44-51 play, others and note-offs do not; a kit by index and by name;
- *   - the pad-press vouch moves the focus in either order, a sequenced note alone does not;
+ *   - the pad-press vouch moves the focus in either order, a sequenced note alone does not, and a vouch whose
+ *     window also holds another drum's note (a pattern playing) leaves the focus where it is;
  *   - Load Kit: a .mtpreset loads off the audio thread; browsing (open / preview / cancel / commit, in either
  *     order against a load still running) leaves the sound exactly as it was on Back; a bad file changes nothing;
  *     a factory kit picked while a file loads wins; the imported kit survives a state round trip;
@@ -370,12 +371,31 @@ int main(int argc, char **argv)
     note(a, 40, 100);                             /* a sequenced note: nothing */
     energy(a, 30);
     CHECK(geti(a, "focused_voice") == 1, "a note alone does not move the focus");
-    note(a, 41, 100); api->set_param(a, "pad_press", "1");
+    note(a, 41, 100); api->set_param(a, "pad_press", "1"); energy(a, 20);
     CHECK(geti(a, "focused_voice") == 6, "note then vouch -> voice 6 (got %d)", geti(a, "focused_voice"));
-    api->set_param(a, "pad_press", "1"); energy(a, 2); note(a, 47, 100);
+    api->set_param(a, "pad_press", "1"); energy(a, 2); note(a, 47, 100); energy(a, 20);
     CHECK(geti(a, "focused_voice") == 4, "vouch then accent note -> voice 4 (got %d)", geti(a, "focused_voice"));
-    api->set_param(a, "pad_press", "1"); energy(a, 40); note(a, 36, 100);
+    api->set_param(a, "pad_press", "1"); energy(a, 40); note(a, 36, 100); energy(a, 20);
     CHECK(geti(a, "focused_voice") == 4, "a vouch expires");
+    /* ---- focus while a pattern plays: a sequenced note in the window must not steal a press ---- */
+    note(a, 38, 100); energy(a, 3); api->set_param(a, "pad_press", "1"); energy(a, 1); note(a, 36, 100);
+    energy(a, 20);
+    CHECK(geti(a, "focused_voice") == 4, "sequenced CH, then a finger on BD: ambiguous, focus stays (got %d)",
+          geti(a, "focused_voice"));
+    api->set_param(a, "pad_press", "1"); energy(a, 1); note(a, 37, 100); energy(a, 2); note(a, 42, 100);
+    energy(a, 20);
+    CHECK(geti(a, "focused_voice") == 4, "a finger on SD, then a sequenced LT: focus stays (got %d)",
+          geti(a, "focused_voice"));
+    api->set_param(a, "pad_press", "1"); note(a, 60, 100); energy(a, 2); note(a, 40, 100); energy(a, 20);
+    CHECK(geti(a, "focused_voice") == 4, "a pad with no drum, then a sequenced CP: focus stays (got %d)",
+          geti(a, "focused_voice"));
+    note(a, 37, 100); api->set_param(a, "pad_press", "1"); energy(a, 1); note(a, 37, 100); energy(a, 20);
+    CHECK(geti(a, "focused_voice") == 2, "a sequenced SD and a finger on SD agree -> voice 2 (got %d)",
+          geti(a, "focused_voice"));
+    note(a, 40, 100); energy(a, 20); api->set_param(a, "pad_press", "1"); note(a, 43, 100); energy(a, 20);
+    CHECK(geti(a, "focused_voice") == 8, "a sequenced note outside the window does not count -> voice 8 (got %d)",
+          geti(a, "focused_voice"));
+    api->set_param(a, "focused_voice", "4");
     api->set_param(a, "pitch", "77");
     CHECK(geti(a, "t4_pitch") == 77, "bare keys address the focused voice");
 
