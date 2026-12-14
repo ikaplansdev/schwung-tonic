@@ -45,10 +45,30 @@ Every knob, per drum and kit-wide, can be automated, p-locked on a step, driven 
 and locked into a Scene for Schwung's morph.
 
 **Resolution**: the continuous sound knobs (pitch, decays, mod, noise filter, EQ, level,
-velocity amounts) run 0–1000 instead of the FM-1's 0–127, set straight into the engine's
+velocity amounts) have 1000 steps instead of the FM-1's 128, set straight into the engine's
 16-bit values: 5 per detent, 1 with Shift (pitch about 0.12 semitone at the finest). The
 FM-1 rounds every knob to 128 steps; here pitch no longer jumps about a semitone a step.
 Switch-like knobs (wave, mod mode, filter type) and the FX keep their FM-1 ranges.
+
+**Units**: a knob whose sound follows a straight line in a real unit shows that unit, by
+the same law the engine uses:
+
+| Knobs | Shown as |
+|-------|----------|
+| Mod Amount | −96 … +96 st |
+| EQ Gain | −40 … +40 dB |
+| Noise Mix (0 % = oscillator only, 100 % = noise only), Distortion | 0 … 100 % |
+| Osc / Noise / Mod Velocity | 0 … 200 % (Microtonic's own scale) |
+| Reverb, Delay and Chorus sends (per drum and kit), FX Volume, Glue, Reverb and Delay Tone, Tape Wear, Comp Mix | 0 … 100 % |
+| Reverb and Delay Level | 0 … 120 % |
+| Delay Feedback | 0 … 85 % |
+| Threshold | −48 … 0 dB |
+| Makeup, Pump | 0 … 24 dB |
+
+The rest (pitch, attacks and decays, filter and EQ frequencies, Q, levels, pan, low/high
+cut, reverb decay, drive, cutoff, attack/release, sidechain amount) follow curves, and
+Schwung can only print a unit for a straight line, so they still show their knob position
+(0–1000 or 0–127).
 
 **Delay**: the line holds 8 s (the FM-1 holds 2 s, so long synced times got halved at slow
 tempos). A dotted half now fits down to 22.5 BPM, ping-pong down to 45 BPM.
