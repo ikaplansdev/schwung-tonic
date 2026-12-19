@@ -824,6 +824,54 @@ static void kit_file_set(inst_t *s, const char *path)
     kit_request(s, path);
 }
 
+/* Real units. Schwung's formatter (param_format.mjs) prints a unit only when the value IS that unit on a straight
+ * line, so the knobs whose engine law is a straight line in a unit carry their value in it: the knob's positions
+ * (FINE for the sound knobs, 0..127 for the pots) spread evenly over lo..hi. An int unit (the percentages of a
+ * 0..127 pot) is rounded: 100 values over 127 positions, so each value reads back as itself (|err| < 0.4).
+ * The curved ones (pitch, the attacks and decays, the filter and EQ frequencies, Q, the levels) stay positions:
+ * Schwung has no way to show a value on a curve. Laws: po32_synth.c (libpo32_patch_import.c is the inverse, in
+ * Microtonic's own units), fxbus.c fx_p, master.c. */
+typedef struct { const char *unit, *fmt; float lo, hi; int integer; } unit_t;
+static const unit_t U_ST = {"st", "%.1f", -96.0f, 96.0f, 0};          /* ModAmt: (u - 0.5) * 192 semitones */
+static const unit_t U_EQDB = {"dB", "%.1f", -40.0f, 40.0f, 0};        /* EQGain: (u - 0.5) * 80 dB */
+static const unit_t U_PCT = {"%", 0, 0.0f, 100.0f, 0};                /* DistAmt, the Osc/Noise mix */
+static const unit_t U_VEL = {"%", 0, 0.0f, 200.0f, 0};                /* the velocity amounts: Microtonic's 0..200 % */
+static const unit_t U_POT = {"%", 0, 0.0f, 100.0f, 1};                /* a send, a tone, a mix: pot / 127 */
+static const unit_t U_LVL = {"%", 0, 0.0f, 120.0f, 1};                /* reverb / delay return: 0 .. 1.2 */
+static const unit_t U_FDBK = {"%", 0, 0.0f, 85.0f, 1};                /* delay feedback: 0 .. 0.85 */
+static const unit_t U_THR = {"dB", "%.1f", -48.0f, 0.0f, 0};          /* master threshold */
+static const unit_t U_GAIN = {"dB", "%.1f", 0.0f, 24.0f, 0};          /* makeup, pump depth */
+static const unit_t *const VUNIT[NVK] = {
+    [TNP_MODAMT] = &U_ST, [TNP_MIX] = &U_PCT, [TNP_DIST] = &U_PCT, [TNP_EQGAIN] = &U_EQDB,
+    [TNP_OSCVEL] = &U_VEL, [TNP_NVEL] = &U_VEL, [TNP_MODVEL] = &U_VEL,
+    [K_REV] = &U_POT, [K_DLY] = &U_POT, [K_CHO] = &U_POT};
+static const unit_t *const GUNIT[NGK] = {
+    [G_REV] = &U_POT, [G_DLY] = &U_POT, [G_CHO] = &U_POT,
+    [G_FX0 + FX_VOLUME] = &U_POT, [G_FX0 + FX_COMP] = &U_POT, [G_FX0 + FX_RV_TONE] = &U_POT,
+    [G_FX0 + FX_RV_LEVEL] = &U_LVL, [G_FX0 + FX_DL_FDBK] = &U_FDBK, [G_FX0 + FX_DL_TONE] = &U_POT,
+    [G_FX0 + FX_DL_LEVEL] = &U_LVL, [G_FX0 + FX_DL_WEAR] = &U_POT,
+    [G_MST0 + MST_THRESH] = &U_THR, [G_MST0 + MST_MAKEUP] = &U_GAIN, [G_MST0 + MST_MIX] = &U_POT,
+    [G_MST0 + MST_PUMP] = &U_GAIN};
+static const unit_t *unit_of(int k, int kit) { return kit ? GUNIT[k] : VUNIT[k]; }
+static int unit_positions(int k, int kit) { return !kit && is_fine(k) ? FINE : 127; }
+
+/* a knob position in its unit, and back (clamped to the positions) */
+static float unit_value(const unit_t *u, int pos, int npos)
+{
+    float x = u->lo + (u->hi - u->lo) * (float)pos / (float)npos;
+    return u->integer ? (float)(int)(x + (x < 0.0f ? -0.5f : 0.5f)) : x;
+}
+static int unit_pos(const unit_t *u, const char *val, int npos)
+{
+    float x = (float)((strtod(val, 0) - u->lo) * npos / (u->hi - u->lo));
+    return clampi((int)(x + (x < 0.0f ? -0.5f : 0.5f)), 0, npos);
+}
+static int unit_print(char *b, int n, const unit_t *u, int pos, int npos)
+{
+    float x = unit_value(u, pos, npos);
+    return u->integer ? snprintf(b, n, "%d", (int)x) : snprintf(b, n, "%.4f", x);
+}
+
 static void set_param(void *p, const char *key, const char *val)
 {
     inst_t *s = p;
@@ -855,11 +903,13 @@ static void set_param(void *p, const char *key, const char *val)
             s->press_from = s->press_to;
         return;
     }
-    if (parse_key(s, key, &v, &k, &kit)) {   /* enums arrive as their option index */
+    if (parse_key(s, key, &v, &k, &kit)) {   /* enums arrive as their option index, a unit knob in its unit */
+        const unit_t *u = unit_of(k, kit);
+        int pos = u ? unit_pos(u, val, unit_positions(k, kit)) : atoi(val);
         if (kit)
-            set_gpot(s, k, atoi(val));
+            set_gpot(s, k, pos);
         else
-            set_vpot(s, v, k, atoi(val));
+            set_vpot(s, v, k, pos);
     }
 }
 
@@ -960,7 +1010,7 @@ static const meta_t VMETA[NVK] = {
     {"Noise Env", "NEnv", "{\"group\":\"nenv\",\"role\":\"mode\",\"span\":false}", E(O_NENV)},
     {"Noise Attack", "NAtk", "{\"group\":\"nenv\",\"role\":\"attack\"}", 0, 0},
     {"Noise Decay", "NDcy", "{\"group\":\"nenv\",\"role\":\"decay\"}", 0, 0},
-    {"Osc/Noise Mix", "Mix", 0, 0, 0},
+    {"Noise Mix", "Mix", 0, 0, 0},
     {"Distortion", "Dist", 0, 0, 0},
     {"EQ Freq", "EQ Hz", 0, 0, 0},
     {"EQ Gain", "EQ dB", 0, 0, 0},
@@ -1020,9 +1070,23 @@ static const meta_t GMETA[NGK] = {
     {"DJ Filter Type", "DJTyp", 0, E(O_FTYPE)},
     {"Master Low Cut", "LoCut", 0, 0, 0}};
 
-static int emit_one(char *b, int n, int first, const char *key, const meta_t *m, int max, int def)
+static int emit_one(char *b, int n, int first, const char *key, const meta_t *m, int max, int def, const unit_t *u)
 {
     int i, o = snprintf(b, n, "%s{\"key\":\"%s\",\"name\":\"%s\",\"short_name\":\"%s\"", first ? "" : ",", key, m->name, m->sn);
+    if (u) {
+        char d[32];
+        unit_print(d, sizeof d, u, def, max);
+        if (u->integer)
+            o += snprintf(b + o, n - o, ",\"type\":\"int\",\"min\":%d,\"max\":%d,\"step\":1", (int)u->lo, (int)u->hi);
+        else
+            o += snprintf(b + o, n - o, ",\"type\":\"float\",\"min\":%g,\"max\":%g,\"step\":%g", u->lo, u->hi,
+                          (u->hi - u->lo) / (float)max);
+        o += snprintf(b + o, n - o, ",\"unit\":\"%s\"", u->unit);
+        if (u->fmt)
+            o += snprintf(b + o, n - o, ",\"display_format\":\"%s\"", u->fmt);
+        o += snprintf(b + o, n - o, ",\"default\":%s,\"viz\":%s}", d, m->viz ? m->viz : "false");
+        return o;
+    }
     if (m->opt) {
         o += snprintf(b + o, n - o, ",\"type\":\"enum\",\"options\":[");
         for (i = 0; i < m->nopt; i++)
@@ -1041,14 +1105,14 @@ static int emit_chain_params(char *b, int n)
         int max = is_fine(i) ? FINE : i < TN_NPARAMS ? tonic_param(0, i)->max : i >= K_CHOKE ? 1 : 127;
         int def = is_fine(i) ? to_fine(tonic_init_val(i)) : i < TN_NPARAMS ? tonic_param(0, i)->def
                 : i == K_PAN ? 64 : i == K_HI ? 127 : 0;
-        o += emit_one(b + o, n - o, i == 0, VKEY[i], &VMETA[i], max, def);
+        o += emit_one(b + o, n - o, i == 0, VKEY[i], &VMETA[i], max, def, VUNIT[i]);
     }
     for (i = 0; i < NGK && o < n; i++) {
         int def = i >= G_MST0 ? master_param(i - G_MST0)->def : i >= G_FX0 ? fxbus_param(i - G_FX0)->def
                 : i == G_LEVEL ? 100 : i == G_PAN ? 64 : 0;
         if (i == G_MST0 + MST_PUMPSRC || i == G_MST0 + MST_COMP1)
             continue;                      /* the 808 is gone; the one-knob COMP has no knob on the FM-1 either */
-        o += emit_one(b + o, n - o, 0, GKEY[i], &GMETA[i], gmax(i), def);
+        o += emit_one(b + o, n - o, 0, GKEY[i], &GMETA[i], gmax(i), def, GUNIT[i]);
     }
     if (o < n)                             /* Load Kit: a file browser, auditioning each kit as it is passed */
         o += snprintf(b + o, n - o,
@@ -1099,8 +1163,11 @@ static int get_param(void *p, const char *key, char *buf, int n)
     if (!strcmp(key, "pad_press")) return snprintf(buf, n, "0");
     if ((k = monitor_get(s, key)) >= 0)
         return snprintf(buf, n, "%d", k);
-    if (parse_key(s, key, &v, &k, &kit))
-        return snprintf(buf, n, "%d", kit ? gget(s, k) : is_fine(k) ? to_fine(s->tn.p[v][k]) : s->vp[v][k]);
+    if (parse_key(s, key, &v, &k, &kit)) {
+        int pos = kit ? gget(s, k) : is_fine(k) ? to_fine(s->tn.p[v][k]) : s->vp[v][k];
+        const unit_t *u = unit_of(k, kit);
+        return u ? unit_print(buf, n, u, pos, unit_positions(k, kit)) : snprintf(buf, n, "%d", pos);
+    }
     return -1;
 }
 

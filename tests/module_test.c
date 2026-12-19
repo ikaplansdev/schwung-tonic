@@ -419,6 +419,31 @@ int main(int argc, char **argv)
         CHECK(geti(a, "t1_pitch") == 1000, "clamped to 1000");
     }
 
+    /* ---- knobs in real units: each value reads back as itself, and lands on the engine's own law ---- */
+    {
+        int bad = 0;
+        char v[32];
+        for (i = 0; i <= 100; i++) {               /* a percentage over a 0..127 pot */
+            snprintf(v, sizeof v, "%d", i);
+            api->set_param(a, "krev", v);
+            bad += geti(a, "krev") != i;
+        }
+        CHECK(!bad, "%d of 101 send percentages did not read back", bad);
+        api->set_param(a, "krev", "250");
+        CHECK(geti(a, "krev") == 100, "clamped to 100 %%");
+        api->set_param(a, "t1_eqgain", "-12.5");
+        getp(a, "t1_eqgain", v, sizeof v);
+        CHECK(!strcmp(v, "-12.4800"), "EQ gain -12.5 dB lands on the nearest of its 1000 positions: %s", v);
+        api->set_param(a, "t1_mamt", "24");      /* +24 st: u = 24 / 192 + 0.5 = 0.625 = position 625 */
+        getp(a, "t1_mamt", v, sizeof v);
+        CHECK(!strcmp(v, "24.0000"), "mod amount +24 st: %s", v);
+        api->set_param(a, "thresh", "-24");      /* -48 + 48 p / 127 = -24: p = 63.5, rounds to 64 */
+        getp(a, "thresh", v, sizeof v);
+        CHECK(!strcmp(v, "-23.8110"), "threshold -24 dB: %s", v);
+        api->set_param(a, "dlfdbk", "85");
+        CHECK(geti(a, "dlfdbk") == 85, "feedback tops out at 85 %%");
+    }
+
     /* ---- state round trip ---- */
     srand(7);
     for (i = 0; i < NKNOBS; i++) {
@@ -497,7 +522,7 @@ int main(int argc, char **argv)
         int blk;
         api->set_param(a, "preset", "7");
         api->set_param(a, "krev", "100"); api->set_param(a, "kdly", "100"); api->set_param(a, "kcho", "100");
-        api->set_param(a, "fxdist", "6"); api->set_param(a, "glue", "80"); api->set_param(a, "thresh", "60");
+        api->set_param(a, "fxdist", "6"); api->set_param(a, "glue", "80"); api->set_param(a, "thresh", "-25");
         api->set_param(a, "pump", "60"); api->set_param(a, "fmode", "2"); api->set_param(a, "mlocut", "30");
         for (blk = 0; blk < 3000; blk++) {
             double us;

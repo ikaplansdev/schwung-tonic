@@ -124,6 +124,33 @@ static int nevs = NEVS, only = -1;
  * hits and the pump on the two differ by a few LSB, so that pass gets a looser bound. */
 static int exact;
 
+/* A knob the module serves in a real unit (chain_params "unit") is set in that unit: the scripted position
+ * becomes the value the module shows for it, and the reference gets the position the module lands on (an int
+ * percentage over a 0..127 pot skips a few positions). Returns the position, *val the text to send. */
+static int to_unit(plugin_api_v2_t *api, void *m, const ev_t *e, char *val, int n)
+{
+    static char cp[65536];
+    char pat[48];
+    const char *k = e->key[0] == 't' && e->key[2] == '_' ? e->key + 3 : e->key, *p, *end;
+    int npos = e->t == T_FINE ? 1000 : 127, pos = e->val;
+    double lo, hi, x;
+    snprintf(val, n, "%d", e->val);
+    if (!cp[0] && api->get_param(m, "chain_params", cp, sizeof cp) < 0) return pos;
+    snprintf(pat, sizeof pat, "{\"key\":\"%s\"", k);
+    if (!(p = strstr(cp, pat)) || !(end = strchr(p, '}'))) return pos;
+    if (!strstr(p, "\"unit\"") || strstr(p, "\"unit\"") > end) return pos;
+    lo = atof(strstr(p, "\"min\":") + 6);
+    hi = atof(strstr(p, "\"max\":") + 6);
+    x = lo + (hi - lo) * pos / npos;
+    if (strstr(p, "\"type\":\"int\"") && strstr(p, "\"type\":\"int\"") < end) {
+        x = floor(x + 0.5);
+        pos = (int)floor((x - lo) * npos / (hi - lo) + 0.5);
+        snprintf(val, n, "%d", (int)x);
+    } else
+        snprintf(val, n, "%.6f", x);
+    return pos;
+}
+
 static uint32_t rng = 12345;
 static uint32_t rnd(void) { rng = rng * 1664525u + 1013904223u; return rng >> 8; }
 
@@ -190,17 +217,19 @@ int main(int argc, char **argv)
             int16_t mod[256];
             int i;
             for (e = 0; e < nevs; e++) {
-                char val[8];
+                char val[32];
+                ev_t ev;
                 if (EVS[e].blk != blk || (only >= 0 && e != only)) continue;
-                snprintf(val, sizeof val, "%d", EVS[e].val);
-                api->set_param(m, EVS[e].key, val);
-                if (EVS[e].t == T_CHORUS) engine_set_chorus(EVS[e].val);
-                else if (EVS[e].t == T_FINE) engine_tonic_set16(EVS[e].v, EVS[e].i, (uint16_t)((EVS[e].val * 65535u + 500u) / 1000u));
-                else if (EVS[e].t == T_CHOKE) { choke |= 1 << (EVS[e].key[1] - '1'); engine_tonic_choke(choke); }
-                else if (EVS[e].t == T_SC) {
-                    if (EVS[e].key[0] == 't') duck |= 1 << (EVS[e].key[1] - '1');
-                    engine_tonic_sidechain(0, EVS[e].key[0] == 't' ? 100 : EVS[e].val, duck & ~1);
-                } else engine_set(EVS[e].t, EVS[e].v, EVS[e].i, EVS[e].val);
+                ev = EVS[e];
+                ev.val = to_unit(api, m, &EVS[e], val, sizeof val);
+                api->set_param(m, ev.key, val);
+                if (ev.t == T_CHORUS) engine_set_chorus(ev.val);
+                else if (ev.t == T_FINE) engine_tonic_set16(ev.v, ev.i, (uint16_t)((ev.val * 65535u + 500u) / 1000u));
+                else if (ev.t == T_CHOKE) { choke |= 1 << (ev.key[1] - '1'); engine_tonic_choke(choke); }
+                else if (ev.t == T_SC) {
+                    if (ev.key[0] == 't') duck |= 1 << (ev.key[1] - '1');
+                    engine_tonic_sidechain(0, ev.key[0] == 't' ? 100 : ev.val, duck & ~1);
+                } else engine_set(ev.t, ev.v, ev.i, ev.val);
             }
             if (blk % 7 == 0 || rnd() % 5 == 0) {   /* a hit: pads 1-8 at a velocity, or 9-16 */
                 int v = blk % 28 == 0 ? 0 : (int)(rnd() % 8), acc = exact || rnd() % 3 == 0, vel = 20 + (int)(rnd() % 108);
